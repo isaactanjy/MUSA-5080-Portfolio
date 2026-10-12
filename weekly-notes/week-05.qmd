@@ -14,7 +14,7 @@ format: html
 ## 1. Linear Regression
 
 | GEOID | med_rent | med_inc | pct_renters | pct_ba | n_stations | rent_cv | geometry   |
-|---------|---------|---------|---------|---------|---------|---------|---------|
+|-------|----------|---------|-------------|--------|------------|---------|------------|
 | 100   | 1650     | 82000   | 0.71        | 0.64   | 3          | 9.8     | (1.25....) |
 |       |          |         |             |        |            |         |            |
 
@@ -47,7 +47,7 @@ $\epsilon$ = Everything Else
 #### How Rigid/Flexible the Models Are
 
 | More Rigid |             |          |       |        |                   | More Flexible   |
-|-----------|-----------|-----------|-----------|-----------|-----------|-----------|
+|------------|-------------|----------|-------|--------|-------------------|-----------------|
 | Linear     | Lasso/Ridge | Logistic | Trees | Forest | Gradient Boosting | Neural Networks |
 
 #### Parametric vs Non-Parametric Models

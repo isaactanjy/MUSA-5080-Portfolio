@@ -1,0 +1,57 @@
+---
+title: "Week 6: Transformations, Catergories, Interactions, and Fixed Effects"
+description: "Working through these skills"
+date: 2026-10-09
+title-block-banner: images/note-banner.jpg
+title-block-banner-color: white
+format: html
+---
+
+# Overview of Lecture
+
+1.  Running Through the Last Part of Assignment 4
+2.  Changing the shape to make linear regressions work better
+
+::: {}
+Quick Tip: If you want to remove the progress bars from your R code, add this line: progress = FALSE
+:::
+
+# Logs
+
+Logs are one of the tricks in our toolbox for trying to make the variables in our model fit better (if the situation calls for it). An example would be skewed distributions.
+
+If you have zeros in your data (not missing numbers, but when actual numbers are zero), a log of them would make it -Infinity. To counter this, you would need to use the `loglp(x)` function.
+
+## Logging the outcome
+
+You can log Y instead of X as well
+
+## Take Note
+
+You need to make sure that your units are the same after using log. You need to exp() back to dollars before computing RMSE
+
+# Squared Terms
+
+If everything is not in a perfect linear relationship, you can square things to make it fit better. Use `I()` to force R to do the math.
+
+## Interpreting the Outcome
+
+1.  Linear + Squared - -\> rises, then levels off or falls
+2.  Linear - Squared + -\> falls, then levels off or rises
+
+# Categorical Variable
+
+Either a binary outcome or a multivariate one. An example in this case would be categorically sorting places based on how far they are from city hall (at certain radius levels)
+
+```         
+case_when()
+cut()
+```
+
+In this case, this did not help the model, but it was still worth a shot.
+
+# Fixed Effects
+A catch-all for a group of observations (often for things that are less easily measured) This would include things like being a part of a specific planning district.
+
+Note that if you have a any with less than 10 observations, you will need to trim your data to remove that so the regression works.
+
