@@ -1,7 +1,7 @@
 ---
 title: "Assignment: Building Features, Watching What Happens"
 subtitle: "MUSA 5080 · Integrates Weeks 1–5 · Due Friday, October 16"
-author: "YOUR NAME"
+author: "Isaac Tan"
 format:
   html:
     toc: true
@@ -104,7 +104,7 @@ Pick a **tract-level ACS variable for Philadelphia** that matters for policy. Tw
 Some ideas if you're stuck:
 
 | Outcome | Why an agency might care | ACS table |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | \% of households with no vehicle | Transit planning | B08201 or B25044 |
 | Mean travel time to work | Access to jobs | B08013_001 ÷ B08303_001 |
 | \% of people below poverty | Targeting services | B17001 |
@@ -126,10 +126,14 @@ philly_tracts <- get_acs(
   variables = c(
     total_pop = "B01003_001",
     # your outcome's numerator and denominator (or median), e.g.:
-    # ___ = "___",
-    # ___ = "___",
+    total_houseveh = "B08201_001",
+    house_noveh = "B08201_002",
     # your baseline predictors, e.g.:
-    # ___ = "___"
+    med_inc = "B19013_001",
+    occ_units  = "B25003_001",
+    renter_occ = "B25003_003",
+    total_snap = "B22007_001",
+    snap_received = "B22007_002"
   ),
   year = 2023,
   output = "wide",
@@ -143,13 +147,15 @@ philly_tracts <- get_acs(
 philly_tracts <- philly_tracts %>%
   mutate(
     # build your outcome, e.g. a percentage:
-    # y = ___E / ___E * 100,
+    y = house_novehE / total_housevehE * 100,
     # and its reliability. For a percentage, use tidycensus::moe_prop();
     # for a median or count, use the E and M columns directly.
-    # y_moe = ___,
-    # y_cv  = (y_moe / 1.645) / y * 100
+    y_moe = moe_prop(house_novehE, total_housevehE,
+                     house_novehM, total_housevehM),
+    y_cv  = (y_moe / 1.645) / y * 100,
     # your predictors:
-    # ___ = ___
+    pct_renter = renter_occE / occ_unitsE * 100,
+    pct_snap = snap_receivedE / total_snapE * 100,
   )
 ```
 
@@ -184,7 +190,7 @@ If more than about a third of tracts have low reliability, consider a different 
 
 **Answer (2–3 sentences):** What is your outcome, why would an agency want to predict it, and how reliable is it?
 
-*Your answer:*
+*Your answer: `TYPE ANSWER HERE`*
 
 ### 1C: Decide which tracts to model
 
@@ -194,9 +200,11 @@ Filter once, here, and never again. Every later step uses `tracts`.
 #| label: filter
 tracts <- philly_tracts %>%
   filter(total_popE > 0,
-         !is.na(y)
+         !is.na(y),
          # add !is.na() for each baseline predictor like in the in-class lab
-         )
+         !is.na(med_incE),
+         !is.na(pct_renter),
+         !is.na(pct_snap))
 
 nrow(philly_tracts)
 nrow(tracts)
@@ -204,7 +212,27 @@ nrow(tracts)
 
 **Answer:** How many tracts did you lose, and what kinds of places are they?
 
-*Your answer:*
+*Your answer: 27 Rows were dropped. Most were located in southwest Philadelphia with a few located in the north. When assessed visually, these empty tracts line up with airports and park-dominated tracts in Philadelphia.*
+
+```{r}
+library(sf)
+library(ggplot2)
+
+
+#| fig-height:9
+philly_tracts %>%
+  ggplot() +
+  geom_sf(aes(fill = y)) +
+  theme_minimal() + 
+  theme_void()
+
+#| fig-height:9
+tracts %>%
+  ggplot() +
+  geom_sf(aes(fill = y)) +
+  theme_minimal() + 
+  theme_void() 
+```
 
 ------------------------------------------------------------------------
 
@@ -216,16 +244,22 @@ Plot your outcome against each predictor before modeling (the Week 3 habit).
 
 ```{r}
 #| label: look
-# one scatterplot per predictor, e.g.:
-# ggplot(tracts, aes(x = ___, y = y)) + geom_point(alpha = 0.5) +
-#   geom_smooth(method = "lm", se = FALSE) + theme_minimal()
+
+ggplot(tracts, aes(x = med_incE, y = y)) + geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", se = FALSE) + theme_minimal()
+
+ggplot(tracts, aes(x = pct_renter, y = y)) + geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", se = FALSE) + theme_minimal()
+
+ggplot(tracts, aes(x = pct_snap, y = y)) + geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", se = FALSE) + theme_minimal()
 ```
 
 ### 2B: Fit and log
 
 ```{r}
 #| label: m1
-f1 <- y ~ ___ + ___ + ___
+f1 <- y ~ med_incE + pct_renter + pct_snap
 
 m1 <- lm(f1, data = tracts)
 summary(m1)
@@ -238,7 +272,7 @@ model_log <- model_log %>%
 model_log
 ```
 
-Write the CV RMSE as a sentence, in your outcome's units: "On tracts it hasn't seen, the baseline model misses by about \_\_\_."
+Write the CV RMSE as a sentence, in your outcome's units: "On tracts it hasn't seen, the baseline model misses by about 12.148 households."
 
 ### 2C: Where is the baseline wrong?
 
@@ -259,7 +293,7 @@ ggplot(tracts) +
 
 **Answer:** Where do the residuals cluster? What might those places have in common that your model doesn't know about? **Use this answer to choose your open data layers in Part 3.**
 
-*Your answer:*
+*Your answer: The model is under-predicting in the areas around center city. This could be due to the higher public transit accessibility that the model is not considering.*
 
 ------------------------------------------------------------------------
 
@@ -330,7 +364,7 @@ Some records have no location. Drop them with `filter(!st_is_empty(burglary))`, 
 These tables were available on Carto as of this fall. If a query fails, check the dataset's OpenDataPhilly page for the current table name.
 
 | Data | Table | Filter on | Notes |
-|----|----|----|----|
+|------------------|------------------|------------------|------------------|
 | Crime incidents | `incidents_part1_part2` | `dispatch_date`, `text_general_code` | Pick specific offense types |
 | Shooting victims | `shootings` | `date_` | Small enough to pull several years |
 | 311 requests | `public_cases_fc` | `requested_datetime`, `service_name` | Use the count query above to see service names |
@@ -346,19 +380,29 @@ Pull **at least two layers** that you think relate to your outcome. Base your ch
 
 ```{r}
 #| label: my-layers
-layer1 <- carto_get(
-  "SELECT the_geom, ___
-   FROM ___
-   WHERE ___"
-) %>%
+#layer1 <- carto_get(
+  #"SELECT the_geom, ___
+   #FROM ___
+   #WHERE ___"
+#) %>%
+  #st_transform(st_crs(tracts))
+
+#layer2 <- ___
+
+transit <- st_read("https://hub.arcgis.com/api/v3/datasets/b227f3ddbe3e47b4bcc7b7c65ef2cef6_0/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1") %>%
   st_transform(st_crs(tracts))
 
-layer2 <- ___
+nrow(transit)
+
+landmarks <- st_read("https://hub.arcgis.com/api/v3/datasets/6b2fe4a0fbe14e0a8e6afceaea230b8e_0/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1")  %>%
+  st_transform(st_crs(tracts))
+nrow(landmarks)
+
 ```
 
 **Answer:** Why these layers? What do you expect them to capture that the ACS variables don't?
 
-*Your answer:*
+*Your answer: Transit was chosen because with higher transit accessibility, there are more options beyond driving to get to places. Landmarks were also chosen as these are popular destinations for everyday residents, so if there were a clustering of landmarks in certain parts of the city that are more walkable, these areas would also see a lower proportion of households with cars.*
 
 ------------------------------------------------------------------------
 
@@ -373,9 +417,14 @@ How many burglaries fall in each tract?
 ```{r}
 #| label: count
 tracts <- tracts %>%
-  mutate(n_burglary = lengths(st_intersects(., burglary)))
+  mutate(n_transit = lengths(st_intersects(., transit)))
 
-summary(tracts$n_burglary)
+summary(tracts$n_transit)
+
+tracts <- tracts %>%
+  mutate(n_landmarks = lengths(st_intersects(., landmarks)))
+
+summary(tracts$n_landmarks)
 ```
 
 A tract with no burglaries gets 0, not NA, so Rule 1 is safe.
@@ -389,8 +438,15 @@ Raw counts mostly measure **tract size**. A big tract has more of everything. No
 tracts <- tracts %>%
   mutate(
     area_sqmi         = as.numeric(st_area(.)) / 27878400,   # sq ft in a sq mile
-    burglary_per_sqmi = n_burglary / area_sqmi,
-    burglary_per_1k   = n_burglary / total_popE * 1000
+    transit_per_sqmi = n_transit / area_sqmi,
+    transit_per_1k   = n_transit / total_popE * 1000
+  )
+
+tracts <- tracts %>%
+  mutate(
+    area_sqmi         = as.numeric(st_area(.)) / 27878400,   # sq ft in a sq mile
+    landmarks_per_sqmi = n_landmarks / area_sqmi,
+    landmarks_per_1k   = n_landmarks / total_popE * 1000
   )
 ```
 
@@ -402,20 +458,23 @@ If a tract has 40 residents and 3 burglaries, its rate is 75 per 1,000, which is
 
 ### 4C: Measuring distance to the nearest thing
 
-How far is each tract from its nearest Indego station? Use the Week 4 pattern: find the nearest feature, then measure to it **element by element**.
+How far is each tract from its nearest transit station and landmark?
 
 ```{r}
 #| label: nearest
-stations <- st_read("https://www.rideindego.com/stations/json/", quiet = TRUE) %>%
-  st_transform(st_crs(tracts))
-
 tract_pts <- st_point_on_surface(tracts)   # always inside the tract, unlike a centroid
 
-nearest_idx <- st_nearest_feature(tract_pts, stations)
+transit_nearest_idx <- st_nearest_feature(tract_pts, transit)
 
 tracts <- tracts %>%
-  mutate(dist_station_mi = as.numeric(
-    st_distance(tract_pts, stations[nearest_idx, ], by_element = TRUE)) / 5280)
+  mutate(dist_transit_mi = as.numeric(
+    st_distance(tract_pts, transit[transit_nearest_idx, ], by_element = TRUE)) / 5280)
+
+landmarks_nearest_idx <- st_nearest_feature(tract_pts, landmarks)
+
+tracts <- tracts %>%
+  mutate(dist_landmarks_mi = as.numeric(
+    st_distance(tract_pts, landmarks[landmarks_nearest_idx, ], by_element = TRUE)) / 5280)
 ```
 
 ### 4D: Measuring distance to one place
@@ -437,23 +496,43 @@ Build **at least three spatial features** from your own layers, and use at least
 
 ```{r}
 #| label: my-spatial
-tracts <- tracts %>%
-  mutate(___ = ___)
 
-f2 <- y ~ ___
+f2 <- y ~ med_incE + pct_renter + pct_snap + n_transit
 
 model_log <- model_log %>%
-  add_row(model = "m2", added = "___",
+  add_row(model = "m2", added = "transit counts",
           cv_rmse = cv_rmse(f2, tracts),
           notes = "___")
 
 # repeat for each feature
+f3 <- y ~ med_incE + pct_renter + pct_snap + landmarks_per_1k
+
+model_log <- model_log %>%
+  add_row(model = "m3", added = "density of landmarks",
+          cv_rmse = cv_rmse(f3, tracts),
+          notes = "___")
+
+f4 <- y ~ med_incE + pct_renter + pct_snap + dist_ch_mi
+
+model_log <- model_log %>%
+  add_row(model = "m4", added = "distance to city hall",
+          cv_rmse = cv_rmse(f4, tracts),
+          notes = "___")
+
+f5 <- y ~ med_incE + pct_renter + pct_snap + n_transit + landmarks_per_1k + dist_ch_mi
+
+model_log <- model_log %>%
+  add_row(model = "m5", added = "all",
+          cv_rmse = cv_rmse(f5, tracts),
+          notes = "___")
+
 model_log
+
 ```
 
 **Answer:** Which spatial feature helped most? Did any feature you expected to help do nothing, or make CV RMSE worse? Why might that be?
 
-*Your answer:*
+*Your answer: Transit counts made the CV RMSE worse, while density of landmarks improved it by a very small margin. The distance to city hall helped the most, and this is likely due to the walkability of center city that influences the area surrounding the city hall.*
 
 ------------------------------------------------------------------------
 
