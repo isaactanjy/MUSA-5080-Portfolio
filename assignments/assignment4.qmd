@@ -1,7 +1,8 @@
 ---
-title: "Assignment: Building Features, Watching What Happens"
+title: "Assignment 4: Building Features, Watching What Happens"
 subtitle: "MUSA 5080 · Integrates Weeks 1–5 · Due Friday, October 16"
 author: "Isaac Tan"
+date: 2026-10-16
 format:
   html:
     toc: true
@@ -32,6 +33,8 @@ You'll:
 ### Three rules that apply everywhere
 
 ::: callout-important
+## Three Rules
+
 ## 1. Don't drop rows
 
 Every model is cross-validated on the same tracts with the same folds, so the rows in your model log are comparable. If a new variable has missing values, fill them (for example, 0 for a count, or the median with a note) or choose a different variable. The `cv_rmse()` helper below will stop and tell you if you break this rule.
@@ -137,7 +140,8 @@ philly_tracts <- get_acs(
   ),
   year = 2023,
   output = "wide",
-  geometry = TRUE
+  geometry = TRUE,
+  progress = FALSE
 ) %>%
   st_transform(2272)
 ```
@@ -151,7 +155,7 @@ philly_tracts <- philly_tracts %>%
     # and its reliability. For a percentage, use tidycensus::moe_prop();
     # for a median or count, use the E and M columns directly.
     y_moe = moe_prop(house_novehE, total_housevehE,
-                     house_novehM, total_housevehM),
+                     house_novehM, total_housevehM) * 100,
     y_cv  = (y_moe / 1.645) / y * 100,
     # your predictors:
     pct_renter = renter_occE / occ_unitsE * 100,
@@ -190,7 +194,7 @@ If more than about a third of tracts have low reliability, consider a different 
 
 **Answer (2–3 sentences):** What is your outcome, why would an agency want to predict it, and how reliable is it?
 
-*Your answer: `TYPE ANSWER HERE`*
+*Your answer: The outcome I have chosen is the percentage of households without a vehicle as it is an important indicator for transport planning agencies to provide better accessibility across transit types. As shown in the table above, a majority of the data sits in the 'Moderate' reliability (313) zone. There are 29 tracts with high reliability, and 66 with low reliability. This is reliable enough for us to proceed with our analysis.*
 
 ### 1C: Decide which tracts to model
 
@@ -272,7 +276,9 @@ model_log <- model_log %>%
 model_log
 ```
 
-Write the CV RMSE as a sentence, in your outcome's units: "On tracts it hasn't seen, the baseline model misses by about 12.148 households."
+Write the CV RMSE as a sentence, in your outcome's units:
+
+"On tracts it hasn't seen, the baseline model misses by about 12.148 percentage points of households without a vehicle."
 
 ### 2C: Where is the baseline wrong?
 
@@ -293,7 +299,7 @@ ggplot(tracts) +
 
 **Answer:** Where do the residuals cluster? What might those places have in common that your model doesn't know about? **Use this answer to choose your open data layers in Part 3.**
 
-*Your answer: The model is under-predicting in the areas around center city. This could be due to the higher public transit accessibility that the model is not considering.*
+*Your answer: The model is under-predicting in the areas around center city. This could be due to the higher non-vehiclular accessibility that the model is not considering.*
 
 ------------------------------------------------------------------------
 
@@ -389,10 +395,10 @@ Pull **at least two layers** that you think relate to your outcome. Base your ch
 
 #layer2 <- ___
 
-transit <- st_read("https://hub.arcgis.com/api/v3/datasets/b227f3ddbe3e47b4bcc7b7c65ef2cef6_0/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1") %>%
+stations <- st_read("https://www.rideindego.com/stations/json/") %>%
   st_transform(st_crs(tracts))
 
-nrow(transit)
+nrow(stations)
 
 landmarks <- st_read("https://hub.arcgis.com/api/v3/datasets/6b2fe4a0fbe14e0a8e6afceaea230b8e_0/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1")  %>%
   st_transform(st_crs(tracts))
@@ -402,7 +408,7 @@ nrow(landmarks)
 
 **Answer:** Why these layers? What do you expect them to capture that the ACS variables don't?
 
-*Your answer: Transit was chosen because with higher transit accessibility, there are more options beyond driving to get to places. Landmarks were also chosen as these are popular destinations for everyday residents, so if there were a clustering of landmarks in certain parts of the city that are more walkable, these areas would also see a lower proportion of households with cars.*
+*Your answer: Bike stations were chosen because with higher biking accessibility, there are more options beyond driving to get to places. Landmarks were also chosen as these are popular destinations for everyday residents, so if there were a clustering of landmarks in certain parts of the city that are more walkable, these areas would also see a lower proportion of households with cars.*
 
 ------------------------------------------------------------------------
 
@@ -417,9 +423,9 @@ How many burglaries fall in each tract?
 ```{r}
 #| label: count
 tracts <- tracts %>%
-  mutate(n_transit = lengths(st_intersects(., transit)))
+  mutate(n_stations = lengths(st_intersects(., stations)))
 
-summary(tracts$n_transit)
+summary(tracts$n_stations)
 
 tracts <- tracts %>%
   mutate(n_landmarks = lengths(st_intersects(., landmarks)))
@@ -438,8 +444,8 @@ Raw counts mostly measure **tract size**. A big tract has more of everything. No
 tracts <- tracts %>%
   mutate(
     area_sqmi         = as.numeric(st_area(.)) / 27878400,   # sq ft in a sq mile
-    transit_per_sqmi = n_transit / area_sqmi,
-    transit_per_1k   = n_transit / total_popE * 1000
+    stations_per_sqmi = n_stations / area_sqmi,
+    stations_per_1k   = n_stations / total_popE * 1000
   )
 
 tracts <- tracts %>%
@@ -458,17 +464,17 @@ If a tract has 40 residents and 3 burglaries, its rate is 75 per 1,000, which is
 
 ### 4C: Measuring distance to the nearest thing
 
-How far is each tract from its nearest transit station and landmark?
+How far is each tract from its nearest stations station and landmark?
 
 ```{r}
 #| label: nearest
 tract_pts <- st_point_on_surface(tracts)   # always inside the tract, unlike a centroid
 
-transit_nearest_idx <- st_nearest_feature(tract_pts, transit)
+stations_nearest_idx <- st_nearest_feature(tract_pts, stations)
 
 tracts <- tracts %>%
-  mutate(dist_transit_mi = as.numeric(
-    st_distance(tract_pts, transit[transit_nearest_idx, ], by_element = TRUE)) / 5280)
+  mutate(dist_stations_mi = as.numeric(
+    st_distance(tract_pts, stations[stations_nearest_idx, ], by_element = TRUE)) / 5280)
 
 landmarks_nearest_idx <- st_nearest_feature(tract_pts, landmarks)
 
@@ -497,10 +503,10 @@ Build **at least three spatial features** from your own layers, and use at least
 ```{r}
 #| label: my-spatial
 
-f2 <- y ~ med_incE + pct_renter + pct_snap + n_transit
+f2 <- y ~ med_incE + pct_renter + pct_snap + n_stations
 
 model_log <- model_log %>%
-  add_row(model = "m2", added = "transit counts",
+  add_row(model = "m2", added = "bike stations counts",
           cv_rmse = cv_rmse(f2, tracts),
           notes = "___")
 
@@ -519,7 +525,7 @@ model_log <- model_log %>%
           cv_rmse = cv_rmse(f4, tracts),
           notes = "___")
 
-f5 <- y ~ med_incE + pct_renter + pct_snap + n_transit + landmarks_per_1k + dist_ch_mi
+f5 <- y ~ med_incE + pct_renter + pct_snap + n_stations + landmarks_per_1k + dist_ch_mi
 
 model_log <- model_log %>%
   add_row(model = "m5", added = "all",
@@ -532,7 +538,7 @@ model_log
 
 **Answer:** Which spatial feature helped most? Did any feature you expected to help do nothing, or make CV RMSE worse? Why might that be?
 
-*Your answer: Transit counts made the CV RMSE worse, while density of landmarks improved it by a very small margin. The distance to city hall helped the most, and this is likely due to the walkability of center city that influences the area surrounding the city hall.*
+*Your answer: The distance to city hall helped the most. On the other hand, the density of landmarks actually made the CV RMSE worse. This could be due to other factors such as availability of parking surrounding important landmarks that continue to encourage vehicular usage and ownership.*
 
 ------------------------------------------------------------------------
 
@@ -554,8 +560,8 @@ Many urban variables are skewed: a few tracts have huge values, and most have sm
 
 ```{r}
 #| label: log-look
-ggplot(tracts, aes(x = burglary_per_sqmi)) + geom_histogram(bins = 30) + theme_minimal()
-ggplot(tracts, aes(x = log1p(burglary_per_sqmi))) + geom_histogram(bins = 30) + theme_minimal()
+ggplot(tracts, aes(x = stations_per_sqmi)) + geom_histogram(bins = 30) + theme_minimal()
+ggplot(tracts, aes(x = log1p(stations_per_sqmi))) + geom_histogram(bins = 30) + theme_minimal()
 ```
 
 ::: callout-warning
@@ -622,23 +628,42 @@ Try **at least one of each**: a log, a squared term, and a categorical variable.
 
 ```{r}
 #| label: my-transforms
-f_log <- y ~ ___
+f_log <- y ~ log(med_incE) + pct_renter + pct_snap + n_stations + landmarks_per_1k + dist_ch_mi
 
 model_log <- model_log %>%
-  add_row(model = "m_", added = "log of ___",
+  add_row(model = "m6", added = "log of median income",
           cv_rmse = cv_rmse(f_log, tracts),
           notes = "___")
 
 # squared term
 
+f_squared <- y ~ med_incE + pct_renter + pct_snap + n_stations + landmarks_per_1k + dist_ch_mi + I(dist_ch_mi^2)
+m_squared <- lm(f_squared, data = tracts)
+coef(m_squared)[c("dist_ch_mi", "I(dist_ch_mi^2)")]
+
+model_log <- model_log %>%
+  add_row(model = "m7", added = "squared of distance to city hall",
+          cv_rmse = cv_rmse(f_squared, tracts),
+          notes = "___")
+
 # categorical
 
+f_categorical <- y ~ med_incE + pct_renter + pct_snap + n_stations + landmarks_per_1k + dist_ch_mi + ring
+m_categorical <- lm(f_categorical, data = tracts)
+coef(m_cat)[c("ringInner", "ringOuter")]
+
+model_log <- model_log %>%
+  add_row(model = "m8", added = "categorical",
+          cv_rmse = cv_rmse(f_categorical, tracts),
+          notes = "___")
 model_log
 ```
 
 **Answer:** Which transformation helped most? For your categorical variable, write one sentence reading one of its coefficients correctly, naming the reference level.
 
-*Your answer:*
+*Your answer: The squared distance to city hall helped the most by lowering the CV RMSE by 0.53 percentage points.*
+
+*Compared to the tracts in the core, percentage of households without a vehicle located in the tracts in the inner ring are 3.65% higher. Similarly, the percentage of households without a vehicle located in the tracts of the outer ring are 20.51% higher than that of the core.*
 
 ------------------------------------------------------------------------
 
@@ -648,13 +673,13 @@ Combine the features and transformations that earned their place, **judged by CV
 
 ```{r}
 #| label: final
-f_final <- y ~ ___
+f_final <- y ~ log(med_incE) + pct_renter + pct_snap + n_stations + dist_ch_mi + I(dist_ch_mi^2)
 
 m_final <- lm(f_final, data = tracts)
 summary(m_final)
 
 model_log <- model_log %>%
-  add_row(model = "final", added = "___",
+  add_row(model = "final", added = "all with transformations",
           cv_rmse = cv_rmse(f_final, tracts),
           notes = "___")
 
@@ -668,8 +693,16 @@ model_log
 tracts <- tracts %>% mutate(resid_final = residuals(m_final))
 
 ggplot(tracts) +
+  geom_sf(aes(fill = resid_m1), color = NA) +
+  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b", midpoint = 0, limits = c(-40, 40)) +
+  theme_void() +
+  labs(title = "Baseline model: where it's wrong",
+       subtitle = "Red = actual higher than predicted",
+       fill = "Residual")
+
+ggplot(tracts) +
   geom_sf(aes(fill = resid_final), color = NA) +
-  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b", midpoint = 0) +
+  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b", midpoint = 0, limits = c(-40, 40)) +
   theme_void() +
   labs(title = "Final model: where it's wrong",
        subtitle = "Red = actual higher than predicted",
@@ -677,6 +710,8 @@ ggplot(tracts) +
 ```
 
 Put your two residual maps side by side, or put them next to each other in the rendered document. Did the clusters from Part 2C shrink? Where did they stay?
+
+*Your answer: The clusters in center city shrank by a significant margin. Much of northeast and northwest Philadelphia also changed from being over-predicted to being slightly under-predicted.*
 
 ### Are the biggest misses in the least reliable tracts?
 
@@ -687,6 +722,24 @@ ggplot(tracts, aes(x = y_cv, y = abs(resid_final))) +
   geom_smooth(se = FALSE) +
   labs(x = "CV of your outcome estimate (%)", y = "Size of the miss") +
   theme_minimal()
+```
+
+```{r}
+#| label: coefficients
+typical <- tracts %>% st_drop_geometry() %>%
+  summarise(med_incE = median(med_incE), pct_renter = median(pct_renter),
+            pct_snap = median(pct_snap), n_stations = median(n_stations),
+            dist_ch_mi = median(dist_ch_mi))
+
+predict(m_final, newdata = typical)
+predict(m_final, newdata = mutate(typical, pct_renter = pct_renter + 10))
+```
+
+```{r}
+#| label: checking misses
+tracts %>% st_drop_geometry() %>%
+  summarise(typical_se = sqrt(mean((y_moe / 1.645)^2, na.rm = TRUE)),
+            share_within_moe = mean(abs(resid_final) < y_moe, na.rm = TRUE))
 ```
 
 ------------------------------------------------------------------------
@@ -702,7 +755,11 @@ Answer in prose, drawing on your model log (incorporate our words of the day for
 
 *Your answer:*
 
-------------------------------------------------------------------------
+In this project, the model was best helped by the distance to city hall and the added transformation of squaring it. This is likely due to the walkability of the areas nearer to center city as compared to the areas further out. The squaring of this distance would likely relate to how the relationship fits to an quadratic curve, in which there are more households in center city that do not need a car due to the prevalence of other modes of transit. As we move outward, this number falls until a point where it levels out as car ownership becomes consistently high nearing the suburban areas. The bike stations did not help as much as I thought they would, though this is likely due to the clustering of the bike stations nearer to center city.
+
+In the case of using the percentage of households who are renting as a variable, the coefficient of pct_renter is about 0.19. This means that each additional percentage point of renter households is associated with a 0.19-point higher share of households without a vehicle (holding all other predictors constant). Looking at ŷ, for a typical tract with median values on every predictor, the model predicts about 27.1% of households without a vehicle. When pct_renter is increased by 10 percentage points, the prediction increases to around 29.0%.
+
+In relation to what is missing from the final model, the under-prediction that remains within center city could be related to other indicators such as the distance to jobs or the frequency of public transit, which can be obtained through the Census and the SEPTA APIs respectively. Of the remaining error modeled in the fog plot above, most of the misses are between the 7-40% CV (with only 25 misses above 20 points and 3 of that 25 that sit above 40% CV). As only 66% of tracts have a model estimate where the miss is smaller than the ACS5's 90% margin of error, there is still remaining uncertainty that is not explained by statistical noise. Further improvements to the model such as those suggested above may help with increasing the number of estimates within the ACS standard error to be within the 90% range.
 
 ## Submitting
 
