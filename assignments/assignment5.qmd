@@ -1,8 +1,8 @@
 ---
 title: "Assignment 5: House Price Prediction, Chicago"
 subtitle: "MUSA 5080 · Team assignment"
-author: "Team Minecraft: Michael J Pincus, Isaac Jer Young Tan, Nathan Leroy"
-date: 2026-10-25
+author: "Team Minecraft: Michael Pincus, Isaac Tan, Nathan Leroy"
+date: last-modified
 format:
   html:
     toc: true
@@ -10,6 +10,7 @@ format:
 execute:
   warning: false
   message: false
+dev: ragg_png
 ---
 
 ## The assignment
@@ -23,7 +24,7 @@ Build a model that predicts **single-family sale prices in Chicago, 2023–2025*
 ### A real test
 
 | File | What's in it |
-|----|----|
+|------------------------------------|------------------------------------|
 | `chicago_train.csv` | About 80% of the houses, **with** sale prices |
 | `chicago_test.csv` | The other 20%, **without** sale prices. You predict them; we score you. |
 
@@ -36,6 +37,7 @@ The test houses were held out by house, not by sale, so a house that sold twice 
 ### Rules
 
 ::: callout-important
+## Rules
 ## 1. Clean training rows once, in Part 1. Never drop test rows.
 
 You must predict every test house, so fill NAs in a feature rather than filtering.
@@ -60,7 +62,7 @@ No features built from other houses' sale prices.
 ### Please include in your final rendered qmd for this assignment:
 
 |  |  |
-|----|----|
+|------------------------------------|------------------------------------|
 | **Model log** | Every model you tried, in order, with CV RMSE and Moran's I. Each row has a note saying why you tried it. |
 | **Features** | Incorporate the feature engineering tricks - including the spatial ones covered these past few weeks. |
 | **Diagnostics** | Residual maps for your baseline and final model, and what changed. |
@@ -81,7 +83,13 @@ library(sf)
 library(caret)
 library(spdep)
 library(nngeo)
+library(patchwork)
+library(showtext)
 options(scipen = 999)
+
+font_add_google("Roboto", family = "roboto")
+
+showtext_auto()
 ```
 
 ```{r}
@@ -136,8 +144,8 @@ Build every feature on `all_sales`, so training and test houses get identical fe
 ```{r}
 #| label: load
 all_sales <- bind_rows(
-  read_csv("./assignments/data/chicago_train.csv", show_col_types = FALSE) %>% mutate(split = "train"),
-  read_csv("./assignments/data/chicago_test.csv",  show_col_types = FALSE) %>% mutate(split = "test")
+  read_csv("assignments/data/chicago_train.csv", show_col_types = FALSE) %>% mutate(split = "train"),
+  read_csv("assignments/data/chicago_test.csv",  show_col_types = FALSE) %>% mutate(split = "test")
 ) %>%
   st_as_sf(coords = c("lon", "lat"), crs = 4326) %>%
   st_transform(3435)            # Illinois East State Plane, feet
@@ -147,16 +155,17 @@ all_sales %>% st_drop_geometry() %>% count(split)
 
 Useful sources: the [Chicago Data Portal](https://data.cityofchicago.org) (find a dataset's ID under its API button), the Census via `tidycensus`, and Cook County's open data.
 
-### Visualizing the Data
+### Model Log
 
 ```{r}
-colnames(all_sales)
-ggplot(all_sales, aes(x = num_bedrooms)) +
-  geom_histogram()
-ggplot(all_sales, aes(x = building_age)) +
-  geom_histogram()
-ggplot(all_sales, aes(x = log(sale_price))) +
-  geom_histogram()
+#| label: log-start
+model_log <- tibble(
+  model   = character(),
+  added   = character(),
+  cv_rmse = numeric(),
+  moran_i = numeric(), 
+  notes   = character()
+)
 ```
 
 ------------------------------------------------------------------------
@@ -165,14 +174,111 @@ ggplot(all_sales, aes(x = log(sale_price))) +
 
 Decide which training sales are market sales. Record each rule, why, and how many it removed. Then explore: at least four plots, including a map of price.
 
+Because `is_multisale` denotes sales consisting of more than one house, this was filtered out.
+
+```{r}
+before <- nrow(all_sales)
+
+all_sales <- all_sales |> 
+  filter(is_multisale==0)
+
+print(nrow(all_sales))
+```
+
+We then searched for remaining predictors with `NA` values:
+
+```{r}
+apply(is.na(all_sales), 2, any)
+```
+
+Predictors with `NA` values included `lotsize_acre`, `num_half_baths`, `num_fireplaces`, `garage_size`, `full_basement`, and `warmairfurnace`.
+
+For the amenity features, we replaced `NA` values with zero:
+
+```{r}
+all_sales <- all_sales |> 
+  mutate(across(c(num_half_baths, num_fireplaces, garage_size, full_basement, warmairfurnace), ~ replace_na(.x, 0)))
+```
+
+For the `NA` value in `lotsize_acre`, we inspected the record, and then decided to impute its area from nearby values.
+
+```{r}
+sum(is.na(all_sales$lotsize_acre))
+```
+
+```{r}
+na_lot <- all_sales |> 
+  filter(is.na(lotsize_acre))
+na_lot
+```
+
+```{r}
+
+na_idx   <- which(is.na(all_sales$lotsize_acre))
+known    <- all_sales[!is.na(all_sales$lotsize_acre), ]
+
+k <- 5
+nn <- st_nearest_feature 
+library(nngeo)
+neighbors <- st_nn(all_sales[na_idx, ], known, k = k, returnDist = FALSE)
+
+all_sales$lotsize_acre[na_idx] <- sapply(neighbors, function(i) median(known$lotsize_acre[i]))
+```
+
+```{r}
+all_sales$lotsize_acre[na_idx]
+```
+
+With data cleaning done, we then moved to exploring the rest of our data.
+
 ```{r}
 #| label: part-1
-#| 
+
+library(patchwork)
+
+ggplot(all_sales) + 
+  geom_point(aes(x = building_age, y = sale_price), alpha=0.3) + 
+  geom_smooth(aes(x = building_age, y = sale_price), method = 'lm', color = 'tomato1', formula=y~x+I(x^2)) + 
+  labs(title='Building Age vs. Sale Price',
+       x='Building Age', y='Sale Price') + theme_minimal(base_family='roboto')
+
+```
+
+```{r}
+p1 <- ggplot(all_sales) + 
+  geom_point(aes(x = num_bedrooms, y = sale_price), alpha=0.3) + 
+  geom_smooth(aes(x = num_bedrooms, y = sale_price), method = 'lm', color = 'tomato1', formula=y~x) + 
+  labs(title='# Bedrooms vs. Sale Price',
+       x='# Bedrooms', y='Sale Price') + theme_minimal(base_family='roboto')
+
+p2 <- ggplot(all_sales) + 
+  geom_point(aes(x = num_full_baths, y = sale_price), alpha=0.3) + 
+  geom_smooth(aes(x = num_full_baths, y = sale_price), method = 'lm', color = 'tomato1', formula=y~x+I(x^2)) + 
+  labs(title='# Full Bathrooms vs. Sale Price',
+       x='# Full Bathrooms', y='Sale Price') + theme_minimal(base_family='roboto')
+
+p1 + p2
+
+```
+
+```{r}
+train <- all_sales |> 
+  filter(split=='train')
+
+ggplot(train) +
+  geom_sf(aes(color = sale_price), alpha = 0.4, size = 0.4) +
+  scale_color_viridis_c(
+    option = "magma",
+    trans  = "log10",
+    labels = scales::label_dollar(scale_cut = scales::cut_short_scale()),
+    name   = "Sale price"
+  ) +
+  theme_void()
 ```
 
 **Answer:** What in your exploration shaped your modeling choices?
 
-*Your answer:*
+*Your answer:* The primary decision made in our modeling choices was to square the `building_age` term. Even though the bedrooms and bathrooms graph had a curved line, we didn't really buy a non-linear relationship between those predictors and `sale_price`.
 
 ------------------------------------------------------------------------
 
@@ -181,7 +287,530 @@ Decide which training sales are market sales. Record each rule, why, and how man
 Start with a structure-only baseline. Then add features in steps you can learn from, logging each one. Keep the log in a tibble with columns `model`, `added`, `cv_rmse`, `moran_i`, `notes`.
 
 ```{r}
+train <- all_sales |> 
+  filter(split=='train')
+```
+
+### Starting to Model
+
+Function for Moran's $I$ of the residuals. NOTE: Distance bands were used to handle instances of identical points (such as condos in the same building)
+
+```{r}
+moran_resid <- function(formula, data, k = 8) {
+  mod <- lm(formula, data = data)
+  
+  # Spatial weights matrix 
+  coords <- st_coordinates(st_centroid(st_geometry(data)))
+  nb <- dnearneigh(coords, d1 = 0, d2 = 500)      
+  lw <- nb2listw(nb, style = "W", zero.policy = TRUE)
+  moran.test(residuals(mod), lw, zero.policy = TRUE)
+  
+  # Moran's I of residuals 
+  mt <- moran.test(residuals(mod), lw)
+  unname(mt$estimate["Moran I statistic"])
+}
+```
+
+```{r}
+#| label: baseline model
+
+f1 <- sale_price ~ building_age + lotsize_acre + building_000sf + num_bedrooms + num_full_baths
+  
+model_log <- model_log |> 
+    add_row(model = "m1", added = "Baseline",
+            cv_rmse = cv_rmse(f1, train),
+            moran_i = moran_resid(f1, train),
+            notes = "")
+
+model_log 
+
+```
+
+```{r}
+#| label: logged and squared variables 
+
+f2 <- sale_price ~ building_age + I(building_age^2) + lotsize_acre + building_000sf + num_bedrooms + num_full_baths
+
+model_log <- model_log |>
+  add_row(model = "m2", added = "Squared building age",
+          cv_rmse = cv_rmse(f2, train),
+          moran_i = moran_resid(f2, train),
+          notes = "")
+
+model_log 
+```
+
+## Adding in New Predictors
+
+```{r}
 #| label: part-2
+
+# L Stations GeoJson File from the CTA
+l_stations <- st_read("https://data.cityofchicago.org/api/v3/views/3tzw-cg4m/query.geojson?accessType=DOWNLOAD") %>%
+  st_transform(st_crs(all_sales))
+```
+
+```{r}
+#| label: nearest
+all_sales_pts <- st_point_on_surface(all_sales)
+
+l_stations_nearest_idx <- st_nearest_feature(all_sales_pts, l_stations)
+
+all_sales <- all_sales %>%
+  mutate(dist_l_stations_mi = as.numeric(
+    st_distance(all_sales_pts, l_stations[l_stations_nearest_idx, ], by_element = TRUE)) / 5280)
+
+loop <- st_sfc(st_point(c(-87.6276, 41.8782)), crs = 4326) %>%
+  st_transform(st_crs(all_sales))
+
+all_sales <- all_sales %>%
+  mutate(dist_loop_mi = as.numeric(st_distance(all_sales_pts, loop)) / 5280)
+```
+
+```{r}
+p1 <- ggplot(all_sales, aes(x = dist_l_stations_mi, y = sale_price)) +
+  geom_point(alpha=0.4) +
+  geom_smooth(method = "lm", formula = y ~ I(x^2)) + theme_minimal(base_family='roboto')
+
+p2 <- ggplot(all_sales, aes(x = dist_loop_mi, y = sale_price)) +
+  geom_point(alpha=0.4) +
+  geom_smooth(method = "lm", formula = y ~ I(x^2)) + theme_minimal(base_family='roboto')
+
+p1 + p2
+```
+
+```{r}
+#| label: model add nearest
+# split into training 
+
+train <- all_sales |> 
+  filter(split=='train')
+
+f3 <- sale_price ~ building_age + I(building_age^2) + lotsize_acre + building_000sf + num_bedrooms + num_full_baths + dist_l_stations_mi
+
+model_log <- model_log |>
+  add_row(model = "m3", added = "Added Distance to L Stations",
+          cv_rmse = cv_rmse(f3, train),
+          moran_i = moran_resid(f3, train),
+          notes = "Added Distance to L Stations")
+
+model_log 
+
+f4 <- sale_price ~ building_age + I(building_age^2) + lotsize_acre + building_000sf + num_bedrooms + num_full_baths + dist_l_stations_mi + dist_loop_mi
+
+model_log <- model_log |>
+  add_row(model = "m4", added = "Added Distance to the Loop",
+          cv_rmse = cv_rmse(f4, train),
+          moran_i = moran_resid(f4, train),
+          notes = "Added Distance to the Loop")
+
+model_log 
+
+
+```
+
+```{r}
+# Load green roofs data
+greenroof_raw <- read_csv(("assignments/data/greenroofs.csv"),
+  show_col_types = FALSE)
+
+names(greenroof_raw)
+head(greenroof_raw)
+```
+
+```{r}
+# Convert coordinates into spatial points
+greenroof_lat_col <- "LATITUDE"
+greenroof_lon_col <- "LONGITUDE"
+
+greenroof_data <- greenroof_raw %>%
+  mutate(
+    .lat = as.numeric(.data[[greenroof_lat_col]]),
+    .lon = as.numeric(.data[[greenroof_lon_col]])
+  ) %>%
+  filter(
+    is.finite(.lat), is.finite(.lon),
+    between(.lat, 41, 43),
+    between(.lon, -89, -87)
+  )
+
+greenroofs <- st_as_sf(
+  greenroof_data,
+  coords = c(".lon", ".lat"),
+  crs = 4326,
+  remove = FALSE
+) %>%
+  st_transform(st_crs(all_sales))
+
+cat("Usable green roofs:", nrow(greenroofs), "\n")
+plot(st_geometry(greenroofs))
+
+# Calculate distance to nearest green roof
+nearest_idx <- st_nearest_feature(all_sales, greenroofs)
+
+all_sales$dist_greenroof_mi <- as.numeric(
+  st_distance(
+    all_sales,
+    greenroofs[nearest_idx, ],
+    by_element = TRUE
+  )
+) / 5280
+
+summary(all_sales$dist_greenroof_mi)
+```
+
+```{r}
+# Load pharmacy data
+pharmacy_raw <- read_csv(("assignments/data/pharmacy.csv"),
+  show_col_types = FALSE
+)
+
+names(pharmacy_raw)
+head(pharmacy_raw)
+
+```
+
+```{r}
+# Convert pharmacy geometry into points
+pharmacy_wkt_col <- "New Georeferenced Column"
+if (!pharmacy_wkt_col %in% names(pharmacy_raw)) {
+  stop(
+    "WKT column not found. Available columns: ",
+    paste(names(pharmacy_raw), collapse = ", ")
+  )
+}
+
+pharmacy_data <- pharmacy_raw %>%
+  filter(
+    !is.na(.data[[pharmacy_wkt_col]]),
+    grepl(
+      "^\\s*POINT\\s*\\(",
+      .data[[pharmacy_wkt_col]],
+      ignore.case = TRUE
+    )
+  )
+
+# Convert WKT strings into spatial features (longitude/latitude, EPSG:4326)
+pharmacies <- sf::st_as_sf(
+  pharmacy_data,
+  wkt = pharmacy_wkt_col,
+  crs = 4326
+)
+
+pharmacies <- pharmacies[
+  !sf::st_is_empty(pharmacies),
+]
+
+# Keep only Chicago-area locations
+coords <- sf::st_coordinates(pharmacies)
+
+in_chicago <- (
+  coords[, 1] >= -89 & coords[, 1] <= -87 &
+    coords[, 2] >= 41 & coords[, 2] <= 43
+)
+
+pharmacies <- pharmacies[in_chicago, ]
+
+cat("Original pharmacy records:", nrow(pharmacy_raw), "\n")
+cat("Valid Chicago-area pharmacies:", nrow(pharmacies), "\n")
+
+if (nrow(pharmacies) == 0) {
+  stop("No valid Chicago-area pharmacies found. Check the WKT values.")
+}
+
+# Standardize CRS
+pharmacies <- sf::st_transform(
+  pharmacies,
+  sf::st_crs(all_sales)
+)
+
+cat("Number of pharmacy points:", nrow(pharmacies), "\n")
+cat("Column names:\n")
+print(names(pharmacies))
+print(
+  head(sf::st_drop_geometry(pharmacies))
+)
+print(
+  head(as.character(sf::st_as_text(sf::st_geometry(pharmacies))))
+)
+# Plot locations
+plot(
+  sf::st_geometry(pharmacies),
+  main = "Chicago-Area Pharmacy Locations"
+)
+```
+
+```{r}
+# Calculate distance from pharmacy
+cat("Number of pharmacy locations:", nrow(pharmacies), "\n")
+
+if (nrow(pharmacies) == 0) {
+  stop("No pharmacy locations available. Re-run the pharmacy processing cell.")
+}
+
+nearest_idx <- sf::st_nearest_feature(all_sales, pharmacies)
+
+# Convert to miles
+all_sales$dist_pharmacy_mi <- as.numeric(
+  sf::st_distance(
+    all_sales,
+    pharmacies[nearest_idx, ],
+    by_element = TRUE
+  )
+) / 5280
+
+summary(all_sales$dist_pharmacy_mi)
+```
+
+```{r}
+# Load farmers market data
+farmers_raw <- read_csv(("assignments/data/farmersmarkets.csv"),
+  show_col_types = FALSE
+)
+
+print(names(farmers_raw))
+print(head(farmers_raw))
+```
+
+```{r}
+farmers_lat_col <- "LATITUDE"
+farmers_lon_col <- "LONGITUDE"
+
+if (!all(c(farmers_lat_col, farmers_lon_col) %in% names(farmers_raw))) {
+  stop(
+    "Coordinate columns not found. Available columns: ",
+    paste(names(farmers_raw), collapse = ", ")
+  )
+}
+
+farmers_data <- farmers_raw %>%
+  mutate(
+    .lat = suppressWarnings(as.numeric(.data[[farmers_lat_col]])),
+    .lon = suppressWarnings(as.numeric(.data[[farmers_lon_col]]))
+  ) %>%
+  filter(
+    is.finite(.lat),
+    is.finite(.lon),
+    between(.lat, 41, 43),
+    between(.lon, -89, -87)
+  )
+
+farmers_markets <- sf::st_as_sf(
+  farmers_data,
+  coords = c(".lon", ".lat"),
+  crs = 4326,
+  remove = FALSE
+)
+
+farmers_markets <- sf::st_transform(
+  farmers_markets,
+  sf::st_crs(all_sales)
+)
+
+cat("Original records:", nrow(farmers_raw), "\n")
+cat("Usable Chicago-area farmers markets:", nrow(farmers_markets), "\n")
+
+print(head(sf::st_drop_geometry(farmers_markets)))
+print(head(as.character(sf::st_as_text(sf::st_geometry(farmers_markets)))))
+
+plot(
+  sf::st_geometry(farmers_markets),
+  main = "Chicago-Area Farmers Markets"
+)
+
+
+```
+
+```{r}
+nearest_idx <- sf::st_nearest_feature(
+  all_sales,
+  farmers_markets
+)
+
+# Convert to miles
+all_sales$dist_farmers_market_mi <- as.numeric(
+  sf::st_distance(
+    all_sales,
+    farmers_markets[nearest_idx, ],
+    by_element = TRUE
+  )
+) / 5280
+
+summary(all_sales$dist_farmers_market_mi)
+```
+
+```{r}
+# Load alternative fuel source data
+alt_fuel_raw <- read_csv(("assignments/data/alt_fuel.csv"),
+  show_col_types = FALSE
+)
+
+print(names(alt_fuel_raw))
+print(head(alt_fuel_raw))
+```
+
+```{r}
+alt_lat_col <- "Latitude"
+alt_lon_col <- "Longitude"
+
+alt_fuel_data <- alt_fuel_raw %>%
+  mutate(
+    .lat = suppressWarnings(as.numeric(.data[[alt_lat_col]])),
+    .lon = suppressWarnings(as.numeric(.data[[alt_lon_col]]))
+  ) %>%
+  filter(
+    is.finite(.lat),
+    is.finite(.lon),
+    between(.lat, 41, 43),
+    between(.lon, -89, -87)
+  )
+
+alt_fuel <- sf::st_as_sf(
+  alt_fuel_data,
+  coords = c(".lon", ".lat"),
+  crs = 4326,
+  remove = FALSE
+)
+
+alt_fuel <- alt_fuel[
+  !sf::st_is_empty(alt_fuel),
+]
+
+alt_fuel <- sf::st_transform(
+  alt_fuel,
+  sf::st_crs(all_sales)
+)
+
+cat("Original records:", nrow(alt_fuel_raw), "\n")
+cat("Usable Chicago-area alternative fuel locations:",
+    nrow(alt_fuel), "\n")
+
+print(head(sf::st_drop_geometry(alt_fuel)))
+print(head(as.character(
+  sf::st_as_text(sf::st_geometry(alt_fuel))
+)))
+
+plot(
+  sf::st_geometry(alt_fuel),
+  main = "Chicago-Area Alternative Fuel Locations"
+)
+```
+
+```{r}
+if (nrow(alt_fuel) == 0) {
+  stop("No usable alternative fuel locations found.")
+}
+
+nearest_idx <- sf::st_nearest_feature(all_sales, alt_fuel)
+
+all_sales$dist_alt_fuel_mi <- as.numeric(
+  sf::st_distance(
+    all_sales,
+    alt_fuel[nearest_idx, ],
+    by_element = TRUE
+  )
+) / 5280
+
+summary(all_sales$dist_alt_fuel_mi)
+```
+
+```{r}
+#| label: amenity-models
+
+train <- all_sales %>%
+  filter(split == "train")
+
+# Model 5
+f5 <- sale_price ~
+  building_age + I(building_age^2) +
+  lotsize_acre + building_000sf +
+  num_bedrooms + num_full_baths +
+  dist_l_stations_mi + dist_loop_mi +
+  dist_greenroof_mi
+
+model_log <- model_log %>%
+  add_row(
+    model = "m5",
+    added = "Distance to nearest green roof",
+    cv_rmse = cv_rmse(f5, train),
+    moran_i = moran_resid(f5, train),
+    notes = "Tests whether green-roof proximity improves prediction"
+  )
+
+# Model 6
+f6 <- update(f5, . ~ . + dist_pharmacy_mi)
+
+model_log <- model_log %>%
+  add_row(
+    model = "m6",
+    added = "Distance to nearest pharmacy",
+    cv_rmse = cv_rmse(f6, train),
+    moran_i = moran_resid(f6, train),
+    notes = "Adds pharmacy proximity to the previous model"
+  )
+
+# Model 7
+f7 <- update(f6, . ~ . + dist_farmers_market_mi)
+
+model_log <- model_log %>%
+  add_row(
+    model = "m7",
+    added = "Distance to nearest farmers market",
+    cv_rmse = cv_rmse(f7, train),
+    moran_i = moran_resid(f7, train),
+    notes = "Tests whether farmers-market proximity adds predictive value"
+  )
+
+f8 <- update(f7, . ~ . + dist_alt_fuel_mi)
+
+# Model 8
+model_log <- model_log %>%
+  add_row(
+    model = "m8",
+    added = "Distance to nearest alternative fuel location",
+    cv_rmse = cv_rmse(f8, train),
+    moran_i = moran_resid(f8, train),
+    notes = "Tests the contribution of alternative-fuel proximity"
+  )
+
+```
+
+```{r}
+model_log %>%
+  arrange(model)
+```
+
+### Adding Fixed Effects
+
+```{r}
+zones <- st_read('assignments/data/Chicago_Community_areas.geojson')
+```
+
+```{r}
+zones <- zones |> 
+  st_transform('EPSG:3435')
+
+```
+
+```{r}
+all_sales <- st_join(
+  all_sales,
+  zones['community'],  
+  join = st_within                
+)
+
+```
+
+After visual inspection, the NAs in the dataset were edge cases. Therefore, we decided to interpolate the values with the nearest neighborhood.
+
+```{r}
+na_rows <- is.na(all_sales$community)
+
+nearest <- st_nearest_feature(all_sales[na_rows, ], zones)
+
+all_sales$community[na_rows] <- zones$community[nearest]
+
+sum(is.na(all_sales$community))
 ```
 
 ------------------------------------------------------------------------
@@ -192,11 +821,66 @@ Show your final model, the model log, and baseline vs. final residual maps.
 
 ```{r}
 #| label: part-3
+
+train <- all_sales |> 
+  filter(split == "train")
+
+f_final <- sale_price ~ building_age + I(building_age^2) + lotsize_acre + 
+  building_000sf + num_bedrooms + num_full_baths + dist_l_stations_mi + 
+  dist_loop_mi + dist_alt_fuel_mi + community
+
+model_log <- model_log %>%
+  add_row(
+    model = "m_final",
+    added = "Fixed neighborhood effect",
+    cv_rmse = cv_rmse(f_final, train),
+    moran_i = moran_resid(f_final, train),
+    notes = "Added fixed effect based on Chicago Community Areas"
+  )
+
+model_log
+```
+
+```{r}
+
+m_final    <- lm(f_final, data = train)
+m_baseline <- lm(f1, data = train)
+
+add_resid <- function(data, model, name) {
+  r <- residuals(model)
+  data[[name]] <- NA_real_
+  data[[name]][match(names(r), rownames(data))] <- unname(r)
+  data
+}
+
+train <- train |>
+  add_resid(m_final,    "resid_final") |>
+  add_resid(m_baseline, "resid_base")
+
+map_resid <- function(var, title, data = train, basemap = zones) {
+  ggplot() +
+    geom_sf(data = basemap, fill = "grey98", color = "grey85", linewidth = 0.1) +
+    geom_sf(
+      data = data[order(abs(data[[var]])), ],
+      aes(color = .data[[var]]),
+      size = 0.8, alpha = 0.4
+    ) +
+    scale_color_gradient2(
+      low = "#2166ac", mid = "grey95", high = "#b2182b",
+      midpoint = 0, limits = c(-500000, 500000), oob = scales::squish
+    ) +
+    labs(title = title, color = "Residual") +
+    theme_void(base_family='roboto')
+}
+
+map_resid("resid_base",  "Baseline model residuals") + 
+map_resid("resid_final", "Final model residuals")
+
 ```
 
 **Answer:** What helped most, and what disappointed you? Use your log.
 
-*Your answer:*
+What helped most in our model was adding the fixed effects, bringing the RMSE down around \$60,000. What disappointed us was the distance-based measures (such as pharmacies and farmers markets) which brought the RMSE down only slightly.,
 
 ------------------------------------------------------------------------
 
@@ -207,10 +891,33 @@ Show your final model, the model log, and baseline vs. final residual maps.
 **4B.** Assessors judge their work with the **ratio** of predicted value to sale price. A ratio above 1 means the home is over-valued and its owner over-taxed. Does your model's ratio differ by neighborhood income? Connect your answer to your Part 1 cleaning rules and to "The Tax Divide."
 
 ```{r}
+#| eval: false
 #| label: part-4
+
+train$cv_pred  <- cv_pred(f_final, train)
+train <- train |> mutate(resid_cv = sale_price - cv_pred,
+                         ratio    = cv_pred / sale_price)
+
+income <- get_acs(geography = "tract", 
+               variables = "B19013_001", 
+               state = "IL",
+               county = "Cook", 
+               year = 2023, 
+               geometry = TRUE) |>
+  st_transform(3435)
+
+train |> st_join(income["estimate"]) |> st_drop_geometry() |>
+  mutate(income_quintile = ntile(estimate, 5)) |>
+  group_by(income_quintile) |>
+  summarise(median_ratio = median(ratio, na.rm = TRUE), n = n())
+
 ```
 
 *Your answers:*
+
+4A: The final model under-predicted the most in the northeastern side on the city where houses sold for \$500,000 or more above the prediction. On a smaller scale, there are streaks of over-predictions within this area too where houses sold under the prediction by a margin of \$500,000 or more. These failures could be due to the high variation between block prices within this community that is not factored within the model.
+
+4B: With the calculated ratios between the predicted values and the actual sale prices of the houses, this was added with income data from the Census to determine if the "Tax Divide" describes in the Tribune is seen in our model. Based on the table above, the ratios for all 5 quintiles hovers around 1, with the lowest income quintile (1) being just above 1. There is a slight dip below 1 in the median ratio for income quintiles 2, 3, and 4, before approaching 1 in the highest income quintile (5). Thus, our model's median ratio does not differ by income.
 
 ------------------------------------------------------------------------
 
@@ -218,36 +925,73 @@ Show your final model, the model log, and baseline vs. final residual maps.
 
 Refit your final recipe on all training sales, then predict every test house. Set `f_final` to your final formula.
 
+::: callout-warning
+**NOTE**: For some reason, the line starting with `check_na` kept picking up the `NA` values of `sale_price` in the `test` dataset. We checked, and the only `NA` values in the entire `all_sales` table were the `sale_price` values in the `test` dataset, which are supposed to be `NA`.
+
+To fix this, we updated the code below to run `check_na()` on ONLY the predictors, because the `test` split is supposed to have `NA` values in the `sale_price` column.
+:::
+
 ```{r}
+all_sales |> 
+  st_drop_geometry() |> 
+  summarise(across(everything(), ~ sum(is.na(.)))) %>%
+  pivot_longer(cols = everything(), 
+               names_to = "Column_Name", 
+               values_to = "NA_Count")
+```
+
+```{r}
+#| eval: false
 #| label: predict-test
 m_final <- lm(f_final, data = st_drop_geometry(train))
 
-test <- all_sales %>% filter(split == "test")
-check_na(f_final, st_drop_geometry(test))       # fill NAs; never drop test rows
+test <- all_sales |>  filter(split == "test")
+check_na(update(f_final, NULL ~ .), st_drop_geometry(test))  # fill NAs; never drop test rows
 
 preds <- tibble(id = test$id, pred = predict(m_final, st_drop_geometry(test)))
 
 stopifnot(nrow(preds) == nrow(test), all(is.finite(preds$pred)))
-write_csv(preds, "team_XX_predictions.csv")     # replace XX with your team number
+write_csv(preds, "team_minecraft_predictions.csv")     # replace XX with your team number
 ```
 
-**Final CV RMSE:** \_\_\_ . When your test RMSE comes back, you'll explain the gap on Q7.
+**Final CV RMSE:** \$226,544.
 
 ------------------------------------------------------------------------
 
 ## Part 6: Reflection (about 300 words, as a team)
 
-1.  **Read one coefficient twice:** once as β̂, once for what it does to ŷ.
-2.  **Would you hand this model to the Assessor?** What would you warn them about?
+```{r}
+summary(m_final)
+```
 
-*Your answer:*
+Our coefficients can be used to see the impact of each variable on our final prediction. We can use the statistically significant variable dist_loop_mi (distance from the Loop) as an example. In this case, our coefficient is -16,634.
+
+Read as $\hat{\beta}$: Holding building characteristics, all other distance variables, and neighborhood constant, each additional mile from the Loop is associated with a decrease of approximately \$16,634 in predicted sale price.
+
+Read as $\hat{y}$: If two houses with identical building characteristics are in the same neighborhood, but one house is 1 mile farther from the Loop than the other, our model predicts that the more distant house will sell for approximately \$16,634 less.
+
+***Would we hand this model to the assessor?***
+
+The r-squared of the final model is approximately 0.773, meaning it explains 77.3 percent of the variation in sale prices in the training data. The remaining 22.7 percent of the variation is due to unidentified characteristics (which may include factors such as crime rate or proximity to factories). With additional time, this model could be improved on with the identification of additional predictors.
+
+Although adding additional predictors and neighborhood effects decreased our RMSE approximately 22.8 percent, our final RMSE (\$226,544) suggests that there is still a substantial amount of prediction errors in the model. The final model's Moran's I of approximately 0.240 suggests a weak-to-moderate clustering effect across our residuals, which could potentially indicate that nearby properties could share characteristics that the model did not fully capture. To be confident in this model's predictive power, we would need to examine additional neighborhood-level characteristics and reevaluate the model to reduce the uneven predictive accuracy across Chicago.
+
+Overall, we suggest that this model is useful as a preliminary, exploratory tool to get a sense of house values, but it should not be relied on alone to determine assessed values. It should certainly not be considered an end-all assessment of house values.
 
 ### Who did what
 
-| Name | Main contribution |
-|------|-------------------|
-|      |                   |
+| Name    | Main contribution                       |
+|---------|-----------------------------------------|
+| Nathan  | Distance-based coefficients, reflection |
+| Isaac   | The L, Loop, and Part 4                 |
+| Michael | Data cleaning, chart formatting         |
 
 ### AI Team Statement
 
 What was your team's AI policy and how was AI used in this assignment?
+
+Nathan: I used AI to convert the lat-long coordinates and WKT geometry columns in the CSV files to cleaned spatial point features, which allowed me to calculate the distance from each property to the nearest amenity (pharmacy, alternative charging station, etc.).
+
+Michael: I used AI to explain topics I need refreshing on through the assignment process.
+
+Isaac: I used AI to calculate the income quantile ratios.

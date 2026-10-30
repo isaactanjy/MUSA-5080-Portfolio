@@ -1,0 +1,15 @@
+{
+  "hash": "d35a34408e8c6bf85a1fad11a4690eb3",
+  "result": {
+    "engine": "knitr",
+    "markdown": "---\ntitle: \"Week 8: LISA\"\ndescription: \"Working through these skills\"\ndate: 2026-10-23\ntitle-block-banner: images/note-banner.jpg\ntitle-block-banner-color: white\nformat: html\n---\n\n# LISA\n\nLISA stands for Local Indicators of Spatial Association\n\n# Worked Example with the 5-House Block\n\n| House | Residual | Deviation (z) | Neighbors | Neighbor's Average z |\n|-------|----------|---------------|-----------|----------------------|\n| A     | +100k    | +84           | B         | +64                  |\n| B     | +80k     | +64           | A, C      | +44                  |\n| C     | +20k     | +4            | B, D      | -1                   |\n| D     | -50k     | -66           | C, E      | -41                  |\n| E     | -70k     | -86           | D         | -66                  |\n\nDeviation is calculated as $$ z = (x_i - \\bar{x})$$\n\nNeighbor's average z takes the deviation of the neighbors, adds them together and divides by 2 (n). Now you know both how far away a house is from the mean and also how far its neighbors are.\n\n# Local Moran's I\n\n$$I_i = \\frac{z_i}{m_2} \\sum_{j}w_{ij}z_j$$\n\n$$m_2 = \\frac{\\sum_{i}z_{i}^2}{n}$$\n\nMe x my neighbors' average, scaled:\n\n| House | Me  | My Neighbors | I_i  | Quadrant         |\n|-------|-----|--------------|------|------------------|\n| A     | +84 | +64          | 1.17 | High-High        |\n| B     | +64 | +44          | 0.61 | High-High        |\n| C     | +4  | -1           | 0.00 | (nothing to see) |\n| D     | -66 | -41          | 0.59 | Low-Low          |\n| E     | -86 | -66          | 1.24 | Low-Low          |\n\nNote that local moran's I can expand beyond 1. In this situation, $m_2$ is:\n\n$$m_2 = \\frac{\\sum_{i}z_{i}^2}{n} = 4584$$\n\nThe average of the five local values is 0.72: the global I (with these weights)\n\nRemember: The moran's I is in relation to the average\n\n# Four Quadrants, Read as Errors\n\nResidual = actual - predicted. High = we guessed too low.\n\n|   | Neighbors Under-Predicted | Neighbors Over-Predicted |\n|----|----|----|\n| I'm under-predicted | High-High: A pocket the model undervalues. A missing amenity | High-Low: one house worth more than its block. Something about the house |\n| I'm over-predicted | Low-High: one house worth less than its block. Something about the house | Low-Low: a pocket the model overvalues. A missing disamenity |\n\n# Lab\n\n\n::: {.cell}\n\n```{.r .cell-code}\nlibrary(tidyverse)\nlibrary(tidycensus)\nlibrary(sf)\nlibrary(caret)     \nlibrary(lmtest) \nlibrary(nngeo)\nlibrary(spdep)\n```\n:::\n\n\n\n::: {.cell}\n\n```{.r .cell-code}\ncarto_get <- function(sql) {\n  url <- paste0(\"https://phl.carto.com/api/v2/sql?format=GeoJSON&q=\", URLencode(sql))\n  st_read(url, quiet = TRUE)\n}\n```\n:::\n\n\n```         \n```\n",
+    "supporting": [],
+    "filters": [
+      "rmarkdown/pagebreak.lua"
+    ],
+    "includes": {},
+    "engineDependencies": {},
+    "preserve": {},
+    "postProcess": true
+  }
+}
