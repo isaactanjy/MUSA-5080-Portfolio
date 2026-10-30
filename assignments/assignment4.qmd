@@ -107,7 +107,7 @@ Pick a **tract-level ACS variable for Philadelphia** that matters for policy. Tw
 Some ideas if you're stuck:
 
 | Outcome | Why an agency might care | ACS table |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | \% of households with no vehicle | Transit planning | B08201 or B25044 |
 | Mean travel time to work | Access to jobs | B08013_001 ÷ B08303_001 |
 | \% of people below poverty | Targeting services | B17001 |
@@ -370,7 +370,7 @@ Some records have no location. Drop them with `filter(!st_is_empty(burglary))`, 
 These tables were available on Carto as of this fall. If a query fails, check the dataset's OpenDataPhilly page for the current table name.
 
 | Data | Table | Filter on | Notes |
-|------------------|------------------|------------------|------------------|
+|----|----|----|----|
 | Crime incidents | `incidents_part1_part2` | `dispatch_date`, `text_general_code` | Pick specific offense types |
 | Shooting victims | `shootings` | `date_` | Small enough to pull several years |
 | 311 requests | `public_cases_fc` | `requested_datetime`, `service_name` | Use the count query above to see service names |

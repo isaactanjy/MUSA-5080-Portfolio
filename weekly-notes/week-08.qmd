@@ -1,0 +1,83 @@
+---
+title: "Week 8: LISA"
+description: "Working through these skills"
+date: 2026-10-23
+title-block-banner: images/note-banner.jpg
+title-block-banner-color: white
+format: html
+---
+
+# LISA
+
+LISA stands for Local Indicators of Spatial Association
+
+# Worked Example with the 5-House Block
+
+| House | Residual | Deviation (z) | Neighbors | Neighbor's Average z |
+|-------|----------|---------------|-----------|----------------------|
+| A     | +100k    | +84           | B         | +64                  |
+| B     | +80k     | +64           | A, C      | +44                  |
+| C     | +20k     | +4            | B, D      | -1                   |
+| D     | -50k     | -66           | C, E      | -41                  |
+| E     | -70k     | -86           | D         | -66                  |
+
+Deviation is calculated as $$ z = (x_i - \bar{x})$$
+
+Neighbor's average z takes the deviation of the neighbors, adds them together and divides by 2 (n). Now you know both how far away a house is from the mean and also how far its neighbors are.
+
+# Local Moran's I
+
+$$I_i = \frac{z_i}{m_2} \sum_{j}w_{ij}z_j$$
+
+$$m_2 = \frac{\sum_{i}z_{i}^2}{n}$$
+
+Me x my neighbors' average, scaled:
+
+| House | Me  | My Neighbors | I_i  | Quadrant         |
+|-------|-----|--------------|------|------------------|
+| A     | +84 | +64          | 1.17 | High-High        |
+| B     | +64 | +44          | 0.61 | High-High        |
+| C     | +4  | -1           | 0.00 | (nothing to see) |
+| D     | -66 | -41          | 0.59 | Low-Low          |
+| E     | -86 | -66          | 1.24 | Low-Low          |
+
+Note that local moran's I can expand beyond 1. In this situation, $m_2$ is:
+
+$$m_2 = \frac{\sum_{i}z_{i}^2}{n} = 4584$$
+
+The average of the five local values is 0.72: the global I (with these weights)
+
+Remember: The moran's I is in relation to the average
+
+# Four Quadrants, Read as Errors
+
+Residual = actual - predicted. High = we guessed too low.
+
+|   | Neighbors Under-Predicted | Neighbors Over-Predicted |
+|----|----|----|
+| I'm under-predicted | High-High: A pocket the model undervalues. A missing amenity | High-Low: one house worth more than its block. Something about the house |
+| I'm over-predicted | Low-High: one house worth less than its block. Something about the house | Low-Low: a pocket the model overvalues. A missing disamenity |
+
+# Lab
+
+```{r}
+library(tidyverse)
+library(tidycensus)
+library(sf)
+library(caret)     
+library(lmtest) 
+library(nngeo)
+library(spdep)
+
+```
+
+```{r}
+#| label: carto-helper
+carto_get <- function(sql) {
+  url <- paste0("https://phl.carto.com/api/v2/sql?format=GeoJSON&q=", URLencode(sql))
+  st_read(url, quiet = TRUE)
+}
+```
+
+```         
+```

@@ -1,0 +1,181 @@
+---
+title: "Week 7: More Adjustments"
+description: "Working through these skills"
+date: 2026-10-16
+title-block-banner: images/note-banner.jpg
+title-block-banner-color: white
+format: html
+---
+
+# Things to Remember
+
+1.  If you log the predictor, remember to change the units back (else it will be in log-units) so that your predictions are accurate
+2.  For folds, make sure that small groups are merged before cross-validation. Else, you would get the error `factor district has new levels Upper Far East` for example.
+
+# Same Tools - New Units or Shapes
+
+Now we are thinking about working with points, not just polygons. Eg. Crimes within a fixed distance of a house (instead of total crimes in the census tract). We will use the `kNN` (k nearest neighbor) function to measure this
+
+# Setup
+
+```{r}
+library(tidyverse)
+library(tidycensus)
+library(sf)
+library(caret)     
+library(lmtest) 
+library(nngeo)
+library(spdep)
+
+```
+
+```{r}
+#| label: carto-helper
+carto_get <- function(sql) {
+  url <- paste0("https://phl.carto.com/api/v2/sql?format=GeoJSON&q=", URLencode(sql))
+  st_read(url, quiet = TRUE)
+}
+```
+
+# Sales
+
+```{r}
+
+sales <- carto_get(
+  "SELECT the_geom, parcel_number, sale_price, sale_date, total_livable_area,
+          number_of_bedrooms, number_of_bathrooms, year_built, interior_condition
+   FROM opa_properties_public
+   WHERE category_code = '1'
+     AND sale_date >= '2023-01-01' AND sale_date < '2025-01-01'"
+) %>%
+  st_transform(2272)
+
+nrow(sales)
+```
+
+```{r}
+summary(sales$sale_price)
+```
+
+# Cleaning the Data - Not every sale is a sale
+
+```{r}
+
+sales %>% st_drop_geometry() %>%
+  count(price_band = cut(sale_price, c(-Inf, 1000, 10000, 50000, Inf),
+                         labels = c("< $1k", "$1k–10k", "$10k–50k", "$50k+")))
+
+```
+
+```{r}
+
+sales <- sales %>%
+  filter(sale_price >= 10000, total_livable_area > 0, !st_is_empty(.)) %>%
+  mutate(year_built = na_if(as.numeric(year_built), 0),   # "0" means unknown
+         age = 2024 - year_built) %>%
+  filter(!is.na(age), !is.na(number_of_bathrooms))
+
+nrow(sales)
+
+```
+
+# Buffer and kNN
+
+```{r}
+violent <- carto_get(
+  "SELECT the_geom FROM incidents_part1_part2
+   WHERE dispatch_date >= '2023-01-01' AND dispatch_date < '2025-01-01'
+     AND text_general_code IN ('Aggravated Assault Firearm', 'Aggravated Assault No Firearm',
+                               'Robbery Firearm', 'Robbery No Firearm')"
+) %>%
+  filter(!st_is_empty(.)) %>%
+  st_transform(2272)
+
+sales <- sales %>%
+  mutate(
+    violent_660ft = lengths(st_intersects(st_buffer(., 660), violent)),
+    violent_knn5  = sapply(st_nn(., violent, k = 5, returnDist = TRUE,
+                                 progress = FALSE)$dist, mean)
+  )
+```
+
+Note: the `.` just represents `sales` here. This will return the number of crimes that happen within the 660ft buffer.
+
+## Understanding kNN
+
+It is not fair to measure the distance just purely on one instance (think the one crime that is near a haunted house). Instead, we know the average distance to the 5 closest crimes. If the average distance is low, then house prices will likely be lower as well.
+
+What number should k be? That is what we are working on.
+
+### Question
+
+Does kNN only work with 'as the crow flies'? This is how our class code works, but we can find more packages to work with street level analysis.
+
+# Where is the model wrong?
+
+```{r}
+m1 <- lm(sale_price ~ total_livable_area + number_of_bathrooms + age +
+           violent_knn5, data = sales)
+
+sales <- sales %>%
+  mutate(pred  = predict(m1, sales),
+         resid = sale_price - pred)      # + means the model guessed too LOW
+```
+
+# Map the Error
+
+```{r}
+ggplot(sales) +
+  geom_sf(aes(color = resid), size = 0.4, alpha = 0.6) +
+  scale_color_gradient2(low = "#2166ac", mid = "grey90", high = "#b2182b",
+                        midpoint = 0, limits = c(-300000, 300000), oob = scales::squish) +
+  theme_void() +
+  labs(color = "Residual ($)", title = "Where the model is wrong")
+```
+
+# Spatial Lag
+
+```{r}
+
+coords <- st_coordinates(sales)
+w_knn  <- nb2listw(knn2nb(knearneigh(coords, k = 5)), style = "W")
+
+sales$resid_lag <- lag.listw(w_knn, sales$resid)
+
+```
+
+# Me vs My Neighbors
+
+```{r}
+ggplot(sales, aes(resid, resid_lag)) +
+  geom_point(alpha = 0.15, size = 0.6) +
+  geom_smooth(method = "lm", se = FALSE, color = "#b2182b") +
+  coord_cartesian(xlim = c(-3e5, 3e5), ylim = c(-2e5, 2e5)) +
+  labs(x = "My residual", y = "Average of my 5 neighbors' residuals")
+
+```
+
+# Moran's I
+
+$$I = \frac{n}{\sum_i \sum_j w_{ij}} \cdot \frac{\sum_i \sum_j w_{ij}(x_i - \bar{x})(x_j - \bar{x})}{\sum_i (x_i - \bar{x})^2}$$
+
+It's asking one question: When I am above average, are my neighbors above average too?
+
+Moran's I is a value from -1 to 1. It represents the clustering above and below the mean
+
+## Shuffling Moran's I
+
+```{r}
+mc <- moran.mc(sales$resid, w_knn, nsim = 499)
+mc$statistic
+```
+
+```{r}
+mc$p.value
+```
+
+`moran.mc`shuffles the residuals across houses 499 times. If the real I beats almost all the shuffles, the clustering isn’t luck. This is the MonteCarlo test (mc)
+
+*p-value warning, again*
+
+With 20,000 houses, nearly everything is “significant.” Watch the size of I fall as you add features. That’s the diagnostic
