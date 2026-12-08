@@ -1,16 +1,8 @@
 [
   {
-    "listing": "/assignments/index.html",
-    "items": [
-      "/assignments/assignment5.html",
-      "/assignments/assignment4.html",
-      "/assignments/assignment3.html",
-      "/assignments/assignment2.html"
-    ]
-  },
-  {
     "listing": "/weekly-notes/index.html",
     "items": [
+      "/weekly-notes/week-10.html",
       "/weekly-notes/week-08.html",
       "/weekly-notes/week-07.html",
       "/weekly-notes/week-06.html",
@@ -19,6 +11,16 @@
       "/weekly-notes/week-03.html",
       "/weekly-notes/week-02.html",
       "/weekly-notes/week-01.html"
+    ]
+  },
+  {
+    "listing": "/assignments/index.html",
+    "items": [
+      "/assignments/assignment6.html",
+      "/assignments/assignment5.html",
+      "/assignments/assignment4.html",
+      "/assignments/assignment3.html",
+      "/assignments/assignment2.html"
     ]
   }
 ]

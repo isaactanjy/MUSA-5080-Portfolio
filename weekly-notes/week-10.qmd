@@ -1,0 +1,26 @@
+---
+title: "Week 10: "
+description: ""
+date: 2026-11-06
+title-block-banner: images/note-banner.jpg
+title-block-banner-color: white
+format: html
+---
+
+# The GLM Solution
+
+Thinking about disease. A deadly disease = genetics + exposure + age
+
+## The GLM solution: Link function
+
+Link(g): Map Outcome -\> Predictors without breaking the boundary rules. Inverse Link (g\^-1): Map Predictors -\> Outcome (turn a mathematical score into real-world prediction)
+
+| Model | Random Component (Y) | Bounded Extracted Values | Link Function | Inverse Link |
+|----|----|----|----|----|
+| Logistic | Binomial (1/10) | Probability P error (0,1) | Logit Link ln(P/(1-P)) | g\^-1 |
+
+See notebook for table
+
+# Geographic Cross-Validation
+
+Think about the difference between random folds and district folds. For random folds, we may have a spatial spillover because near things are more related than further things. This is why we consider district folds.

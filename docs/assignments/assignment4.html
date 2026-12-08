@@ -1064,10 +1064,10 @@ F-statistic:   103 on 3 and 377 DF,  p-value: &lt; 2.2e-16</code></pre>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>Reading layer `' from data source `https://www.rideindego.com/stations/json/' using driver `GeoJSON'
-Simple feature collection with 322 features and 33 fields
+Simple feature collection with 327 features and 33 fields
 Geometry type: POINT
 Dimension:     XY
-Bounding box:  xmin: -75.249 ymin: 39.88994 xmax: -75.10121 ymax: 40.03807
+Bounding box:  xmin: -75.24945 ymin: 39.88994 xmax: -75.10121 ymax: 40.03807
 Geodetic CRS:  WGS 84</code></pre>
 </div>
 <details open="" class="code-fold">
@@ -1075,7 +1075,7 @@ Geodetic CRS:  WGS 84</code></pre>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb36"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb36-1"><a href="#cb36-1" aria-hidden="true" tabindex="-1"></a><span class="fu">nrow</span>(stations)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
-<pre><code>[1] 322</code></pre>
+<pre><code>[1] 327</code></pre>
 </div>
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -1121,7 +1121,7 @@ Geodetic CRS:  WGS 84</code></pre>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>   Min. 1st Qu.  Median    Mean 3rd Qu.    Max. 
- 0.0000  0.0000  0.0000  0.7822  1.0000  7.0000 </code></pre>
+ 0.0000  0.0000  0.0000  0.7953  1.0000  7.0000 </code></pre>
 </div>
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -1456,7 +1456,7 @@ F-statistic: 87.09 on 2 and 378 DF,  p-value: &lt; 2.2e-16</code></pre>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>     dist_ch_mi I(dist_ch_mi^2) 
-     -6.3298223       0.2887576 </code></pre>
+     -6.3459046       0.2894377 </code></pre>
 </div>
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -1492,7 +1492,7 @@ F-statistic: 87.09 on 2 and 378 DF,  p-value: &lt; 2.2e-16</code></pre>
 3 m3    density of landmarks               12.2  ___  
 4 m4    distance to city hall              10.1  ___  
 5 m5    all                                10.2  ___  
-6 m6    log of median income                9.93 ___  
+6 m6    log of median income                9.94 ___  
 7 m7    squared of distance to city hall    9.64 ___  
 8 m8    categorical                         9.96 ___  </code></pre>
 </div>
@@ -1521,23 +1521,23 @@ lm(formula = f_final, data = tracts)
 
 Residuals:
      Min       1Q   Median       3Q      Max 
--25.1538  -6.0682  -0.3652   5.2140  27.1229 
+-25.0957  -6.1214  -0.3982   5.1630  27.1854 
 
 Coefficients:
                  Estimate Std. Error t value Pr(&gt;|t|)    
-(Intercept)     198.09320   20.85111   9.500  &lt; 2e-16 ***
-log(med_incE)   -14.40942    1.71207  -8.416 8.36e-16 ***
-pct_renter        0.19140    0.03034   6.308 7.98e-10 ***
-pct_snap          0.02291    0.03655   0.627    0.531    
-n_stations       -0.68174    0.54181  -1.258    0.209    
-dist_ch_mi       -6.25318    0.60978 -10.255  &lt; 2e-16 ***
-I(dist_ch_mi^2)   0.29046    0.04164   6.975 1.39e-11 ***
+(Intercept)     198.32857   20.84441   9.515  &lt; 2e-16 ***
+log(med_incE)   -14.41987    1.71048  -8.430 7.56e-16 ***
+pct_renter        0.19161    0.03033   6.318 7.56e-10 ***
+pct_snap          0.02260    0.03654   0.619    0.537    
+n_stations       -0.72680    0.54447  -1.335    0.183    
+dist_ch_mi       -6.27581    0.61013 -10.286  &lt; 2e-16 ***
+I(dist_ch_mi^2)   0.29148    0.04163   7.002 1.17e-11 ***
 ---
 Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 
-Residual standard error: 9.334 on 374 degrees of freedom
-Multiple R-squared:  0.677, Adjusted R-squared:  0.6719 
-F-statistic: 130.7 on 6 and 374 DF,  p-value: &lt; 2.2e-16</code></pre>
+Residual standard error: 9.332 on 374 degrees of freedom
+Multiple R-squared:  0.6772,    Adjusted R-squared:  0.672 
+F-statistic: 130.8 on 6 and 374 DF,  p-value: &lt; 2.2e-16</code></pre>
 </div>
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -1557,7 +1557,7 @@ F-statistic: 130.7 on 6 and 374 DF,  p-value: &lt; 2.2e-16</code></pre>
 3 m3    density of landmarks               12.2  ___  
 4 m4    distance to city hall              10.1  ___  
 5 m5    all                                10.2  ___  
-6 m6    log of median income                9.93 ___  
+6 m6    log of median income                9.94 ___  
 7 m7    squared of distance to city hall    9.64 ___  
 8 m8    categorical                         9.96 ___  
 9 final all with transformations            9.35 ___  </code></pre>
@@ -1637,7 +1637,7 @@ F-statistic: 130.7 on 6 and 374 DF,  p-value: &lt; 2.2e-16</code></pre>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>       1 
-27.13457 </code></pre>
+27.17636 </code></pre>
 </div>
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -1645,7 +1645,7 @@ F-statistic: 130.7 on 6 and 374 DF,  p-value: &lt; 2.2e-16</code></pre>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>       1 
-29.04861 </code></pre>
+29.09242 </code></pre>
 </div>
 </div>
 <div class="cell">
@@ -1657,7 +1657,7 @@ F-statistic: 130.7 on 6 and 374 DF,  p-value: &lt; 2.2e-16</code></pre>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>  typical_se share_within_moe
-1   6.417662         0.664042</code></pre>
+1   6.417662        0.6614173</code></pre>
 </div>
 </div>
 <hr>
