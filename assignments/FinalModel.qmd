@@ -1,0 +1,526 @@
+---
+title: "Dark Pedestrian Crash Model"
+subtitle: "MUSA 5080 · Final Assigment"
+author: "Michael Pincus, Isaac Tan, Nathan Leroy"
+date: last-modified
+format: html
+---
+
+# Executive Summary
+
+The model we have built predicts potential traffic accidents that happen after dark in Philadelphia. Adopting this model would change how the city government decides where to spend its budget on nighttime pedestrian safety. Instead of reacting to where crashes have already clustered (hotspot analysis), city officials could use the model outputs to rank every part of Philadelphia by how many pedestrian crashes after dark it is likely to see next year. They can then direct lighting repairs, crossing upgrades, and enforcement to the places at the highest risk.
+
+The model we built utilizes public data, such as past crash records, streetlight and pole inventories, arterial roads, SEPTA bus stops, and the ACS commuting and car-ownership data. This input data can be refreshed each year as new crash data or updated streetlight inventories are added to the database.
+
+The model was trained on crashes from 2021 to 2023, and then it was tested by predicting the 2024 outcomes. This was then referenced to the 2024 ground truth to see how many of 2024's dark pedestrian crashes fell inside the cells the model ranked highest. The city of Philadelphia was divided into roughly 1,000 foot grid cells, and the results depend on the budget cut-off set. For the:
+
+1.  Top 2% of cells (about 3 square miles): 15.4% of crashes, versus 13.2% for a list of past hotspots and about 2% for random selection
+2.  Top 5% of cells (about 7.6 square miles): 29.1%, versus 27.9% for past hotspots and about 5% at random
+3.  Top 10% of cells (about 15 square miles): 50.2%, versus 41.3% for past hotspots and about 10% at random
+
+From this results, the model is about 5 times better than chance at every budget. It also has a slight edge over simply retargeting past hotpots, but this advantage grows as the budget increases. The model is able to do so because it combines each cell's crash record and its distance to dark pedestrian crashes with the amount of daytime pedestrian activity, overall traffic crashes, arterial road length, bus stop density, the share of car-free households, and how far the cell is to the nearest streetlight. It also tests whether places with many walkers and sparse lighting are especially dangerous.
+
+The City of Philadelphia officials should treat the output as a prioritization tool for their resources. While this model predicts where crashes are likely to happen, it cannot fully replace the engineering review of specific intersections. Its edge over past hotspots is modest at small budgets, so the case for adoption is strongest for programs that can cover meaningful areas, such as citywide lighting audits or multi-year capital plans.
+
+We recommend piloting the model for the next budget cycle by using it to shortlist cell areas for lighting and crossing investments and to track whether treated cells see fewer dark pedestrian crashes.
+
+# Exploratory Analysis & Data Decisions
+
+We assembled crash records, streetlight and pole inventories, arterial roads, SEPTA bus stops, and ACS tract data for Philadelphia. All layers were projected to a feet-based coordinate system so distances are measured consistently, and each crash was flagged as pedestrian-involved, dark, speeding related, or fatal/serious injury. Our outcome is the count of pedestrian crashes in the dark per grid cell per year
+
+```{r}
+# Data: crashes (primary) + street poles + ACS + arterials + SEPTA bus stops
+# Unit: ~1,000 ft fishnet cell x year | Outcome: count of pedestrian crashes in the dark
+# Train: outcome years 2021-2023 | Test (out-of-time): 2024
+
+# Needs a Census API key for tidycensus.
+
+library(tidyverse)
+library(sf)
+library(FNN)        # k-nearest-neighbor distances
+library(spdep)      # Moran's I
+library(tidycensus) # ACS
+
+philly <- st_read('assignments/data/philly.geojson')
+crashes <- st_read('assignments/data/crashes.geojson')
+bus_stops <- st_read('assignments/data/bus_stops.geojson')
+arterials <- st_read('assignments/data/arterials.geojson')
+
+crs_ft    <- 2272   # PA State Plane South, feet
+cell_size <- 1000   # feet
+
+is_yes <- function(x) x %in% c(1, "1", "Y", "Yes")
+
+philly  <- st_transform(philly, crs_ft)
+crashes <- st_transform(crashes, crs_ft) |>
+  mutate(ped   = is_yes(pedestrian),
+         dark  = is_yes(illumination_dark),
+         speed = is_yes(speeding_related),
+         ksi   = is_yes(fatal_or_susp_serious_inj))
+```
+
+## 1. Fishnet and Spatial CV Tiles
+
+```{r}
+fishnet <- st_sf(geometry = st_make_grid(philly, cellsize = cell_size, square = TRUE)) |>
+  st_filter(philly) |>
+  mutate(cell_id = row_number())
+
+cell_centroids <- st_centroid(fishnet)
+centroid_xy    <- st_coordinates(cell_centroids)
+
+tiles <- st_sf(geometry = st_make_grid(philly, cellsize = 5280, square = TRUE)) |>
+  mutate(tile_id = row_number())
+cell_tile <- cell_centroids |> st_join(tiles) |> st_drop_geometry()
+```
+
+## 2. Streetlights
+
+### Load and filter poles
+
+```{r}
+poles <- st_read("https://hub.arcgis.com/api/v3/datasets/9059a7546b6a4d658bef9ce9c84e4b03_0/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1",
+                 quiet = TRUE) |>
+  st_transform(crs_ft)
+
+# Pole types that hold signals, signs, cameras, wires or equipment, not streetlights
+not_lights <- c("SNP", "C13", "C20", "D30", "TCB", "TP", "RLP", "SWP", "RP", "AASP")
+lights <- poles |> filter(!type %in% not_lights)
+nrow(lights)
+```
+
+### Distance from pedestrian crashes to streetlights
+
+```{r}
+# Exploratory check: are dark ped crashes farther from lights than daylight ones?
+ped_pts <- crashes |> filter(ped)
+ped_pts$dist_to_light <- get.knnx(st_coordinates(lights), st_coordinates(ped_pts), k = 1)$nn.dist[, 1]
+ped_pts |>
+  st_drop_geometry() |>
+  group_by(dark) |>
+  summarise(n = n(), median_ft = median(dist_to_light), mean_ft = mean(dist_to_light),
+            share_over_150ft = mean(dist_to_light > 150))
+```
+
+### Streetlight features
+
+```{r}
+light_counts <- lights |>
+  st_join(fishnet["cell_id"], join = st_within) |>
+  st_drop_geometry() |>
+  filter(!is.na(cell_id)) |>
+  count(cell_id, name = "light_count")
+
+light_feats <- tibble(cell_id = fishnet$cell_id,
+                      light_nn3 = rowMeans(get.knnx(st_coordinates(lights), centroid_xy, k = 3)$nn.dist)) |>
+  left_join(light_counts, by = "cell_id") |>
+  mutate(light_count = replace_na(light_count, 0))
+```
+
+## 3. ACS
+
+```{r}
+# Tract -> cell; cells in water/parks take the nearest tract
+# VERIFY: load_variables(2023, "acs5") |> filter(str_detect(name, "B08302"))
+# _002 = "12:00 a.m. to 4:59 a.m.", _015 = "4:00 p.m. to 11:59 p.m."
+acs_vars <- c(pop        = "B01003_001",
+              hh_total   = "B08201_001", hh_noveh  = "B08201_002",
+              wk_total   = "B08302_001",
+              wk_night1  = "B08302_002", wk_night2 = "B08302_015",
+              med_inc    = "B19013_001",
+              race_total = "B03002_001", white_nh  = "B03002_003")
+
+acs <- get_acs(geography = "tract", variables = acs_vars, state = "PA",
+               county = "Philadelphia", year = 2023, geometry = TRUE, output = "wide") |>
+  st_transform(crs_ft) |>
+  transmute(GEOID,
+            pct_noveh         = hh_novehE / hh_totalE,
+            pct_night_commute = (wk_night1E + wk_night2E) / wk_totalE,
+            pop_dens          = popE / (as.numeric(st_area(geometry)) / 5280^2),  # per sq mile
+            med_inc           = med_incE,                       # fairness only, NOT a predictor
+            pct_nonwhite      = 1 - white_nhE / race_totalE)    # fairness only, NOT a predictor
+
+cell_acs <- cell_centroids |>
+  st_join(acs, join = st_nearest_feature) |>
+  st_drop_geometry() |>
+  mutate(acs_missing = is.na(pct_noveh) | is.na(pct_night_commute),   # parks, airport, etc.
+         # Tracts with no households: fill with the city median (no extra flag needed in the lean model)
+         across(c(pct_noveh, pct_night_commute), ~ replace_na(.x, median(.x, na.rm = TRUE))),
+         pop_dens = replace_na(pop_dens, 0))
+```
+
+## 4. Arterials
+
+```{r}
+# Feet of major / minor arterial per cell + distance to nearest
+arterials <- arterials |>
+  st_transform(crs_ft) |>
+  mutate(art_type = if_else(as.character(class) == "2", "major", "minor"))
+table(arterials$art_type)   # sanity check
+
+art_len <- arterials |>
+  select(art_type) |>
+  st_intersection(fishnet["cell_id"]) |>
+  mutate(len = as.numeric(st_length(geometry))) |>
+  st_drop_geometry() |>
+  group_by(cell_id, art_type) |>
+  summarise(ft = sum(len), .groups = "drop") |>
+  pivot_wider(names_from = art_type, values_from = ft, names_prefix = "art_ft_")
+
+nearest_art <- st_nearest_feature(cell_centroids, arterials)
+
+road_feats <- tibble(cell_id  = fishnet$cell_id,
+                     art_dist = as.numeric(st_distance(cell_centroids, arterials[nearest_art, ],
+                                                       by_element = TRUE))) |>
+  left_join(art_len, by = "cell_id") |>
+  mutate(across(c(art_ft_major, art_ft_minor), ~ replace_na(.x, 0)),
+         art_ft = art_ft_major + art_ft_minor)   # all arterial feet (used in the lean model)
+```
+
+## 5. SEPTA Bus Stops
+
+```{r}
+# Stops per cell + distance to nearest stop
+if (!inherits(bus_stops, "sf")) {
+  bus_stops <- st_as_sf(bus_stops, coords = c("stop_lon", "stop_lat"), crs = 4326)
+}
+bus_stops <- st_transform(bus_stops, crs_ft)
+
+bus_counts <- bus_stops |>
+  st_join(fishnet["cell_id"], join = st_within) |>
+  st_drop_geometry() |>
+  filter(!is.na(cell_id)) |>
+  count(cell_id, name = "bus_count")
+
+bus_feats <- tibble(cell_id  = fishnet$cell_id,
+                    bus_dist = get.knnx(st_coordinates(bus_stops), centroid_xy, k = 1)$nn.dist[, 1]) |>
+  left_join(bus_counts, by = "cell_id") |>
+  mutate(bus_count = replace_na(bus_count, 0))
+```
+
+## 6. Crash Counts per Cell-Year
+
+```{r}
+# Full panel (zeros included)
+crash_counts <- crashes |>
+  st_join(fishnet["cell_id"], join = st_within) |>
+  st_drop_geometry() |>
+  filter(!is.na(cell_id)) |>
+  group_by(cell_id, year = crash_year) |>
+  summarise(dark_ped    = sum(ped & dark),
+            day_ped     = sum(ped & !dark),
+            all_crash   = n(),
+            dark_all    = sum(dark),     # every crash in the dark, any mode
+            speed_crash = sum(speed),
+            ksi_crash   = sum(ksi),
+            .groups = "drop")
+
+count_cols <- c("dark_ped", "day_ped", "all_crash", "dark_all", "speed_crash", "ksi_crash")
+
+panel <- expand_grid(cell_id = fishnet$cell_id, year = 2020:2024) |>
+  left_join(crash_counts, by = c("cell_id", "year")) |>
+  mutate(across(all_of(count_cols), ~ replace_na(.x, 0)))
+```
+
+## 7. Temporal Lags and Spatial Lag
+
+### Temporal lags
+
+```{r}
+# Only past information, so there's no leakage
+panel <- panel |>
+  arrange(cell_id, year) |>
+  group_by(cell_id) |>
+  mutate(dark_ped_lag1       = lag(dark_ped),
+         day_ped_lag1        = lag(day_ped),
+         all_crash_lag1      = lag(all_crash),
+         dark_ped_prior_mean = lag(cummean(dark_ped)),
+         dark_all_lag1       = lag(dark_all),
+         speed_lag1          = lag(speed_crash),
+         ksi_lag1            = lag(ksi_crash)) |>
+  ungroup()
+```
+
+### Distance to last year's dark pedestrian crashes
+
+```{r}
+# Distance to last year's 3 nearest dark ped crashes
+nn_feature <- function(yr, k = 3) {
+  pts <- crashes |> filter(ped, dark, crash_year == yr - 1) |> st_coordinates()
+  tibble(cell_id = fishnet$cell_id, year = yr,
+         dark_ped_nn3 = rowMeans(get.knnx(pts, centroid_xy, k = k)$nn.dist))
+}
+nn_feats <- map_dfr(2021:2024, nn_feature)
+```
+
+# Building Models
+
+## 8. Models
+
+### Model data and out-of-time split
+
+This block creates the final dataset the model trains on and then splits it into training and test sets by year, temporal cross-validation.
+
+```{r}
+model_df <- panel |>
+  filter(year >= 2021) |>
+  left_join(nn_feats,    by = c("cell_id", "year")) |>
+  left_join(light_feats, by = "cell_id") |>
+  left_join(cell_acs,    by = "cell_id") |>
+  left_join(road_feats,  by = "cell_id") |>
+  left_join(bus_feats,   by = "cell_id") |>
+  left_join(cell_tile,   by = "cell_id") |>
+  drop_na(dark_ped_lag1, tile_id)
+n_distinct(model_df$cell_id); nrow(fishnet)   # should now keep (almost) every cell
+
+train <- model_df |> filter(year <= 2023)
+test  <- model_df |> filter(year == 2024)
+```
+
+### Formulas
+
+This block creates a `lean` and `full` model for comparison. The `lean` model is kept as the final one.
+
+```{r}
+# No year fixed effect (2024 is unseen). Race/income are NOT predictors.
+# LEAN model: one feature per idea, built up in steps so each addition can be judged.
+f_hist   <- dark_ped ~ dark_ped_prior_mean + log(dark_ped_nn3) +        # where crashes keep happening
+                       log1p(day_ped_lag1) + log1p(all_crash_lag1)      # pedestrians + traffic
+f_street <- update(f_hist,   . ~ . + log1p(art_ft) + log1p(bus_count))  # big roads, bus stops
+f_light  <- update(f_street, . ~ . + log(light_nn3) +
+                                     log1p(day_ped_lag1):log(light_nn3)) # walkers far from lights
+f_lean   <- update(f_light,  . ~ . + pct_noveh)                         # car-free households
+
+# FULL model (all 20 features): kept only as the "tried and dropped" comparison. This is just to test what the results would be. 
+f_full <- dark_ped ~ log1p(dark_ped_lag1) + log1p(day_ped_lag1) + log1p(all_crash_lag1) +
+  dark_ped_prior_mean + log(dark_ped_nn3) +
+  log1p(dark_all_lag1) + log1p(speed_lag1) + log1p(ksi_lag1) +
+  log1p(art_ft_major) + log1p(art_ft_minor) + log1p(art_dist) +
+  log1p(bus_count) + log1p(bus_dist) +
+  log(light_nn3) + log1p(light_count) + log1p(day_ped_lag1):log(light_nn3) +
+  pct_noveh + pct_night_commute + log1p(pop_dens) + acs_missing
+```
+
+### Fit models
+
+The `lean` model is the final one.
+
+```{r}
+models <- list(hist   = glm(f_hist,   family = poisson, data = train),
+               street = glm(f_street, family = poisson, data = train),
+               light  = glm(f_light,  family = poisson, data = train),
+               lean   = glm(f_lean,   family = poisson, data = train),
+               full   = glm(f_full,   family = poisson, data = train))
+
+f_final <- f_lean
+m_pois  <- models$lean                           # FINAL model
+m_ols   <- lm(f_final, data = train)            # the OLS version you "tried and dropped"
+```
+
+### Final model summary (pseudo-$R^2$)
+
+```{r}
+summary(m_pois)
+exp(coef(m_pois))                               # rate ratios
+sum(residuals(m_pois, type = "pearson")^2) / df.residual(m_pois)   # overdispersion
+1 - m_pois$deviance / m_pois$null.deviance    # deviance explained (pseudo-R2)
+```
+
+## 9. Evaluation on 2024
+
+2024 is the held out temporal set. We judged the model on how well it would guide a real budget
+
+### Predictions
+
+```{r}
+capture <- function(pred, actual, top = 0.05) {
+  n   <- ceiling(length(pred) * top)
+  idx <- order(pred, decreasing = TRUE)[1:n]
+  sum(actual[idx]) / sum(actual)
+}
+
+for (nm in names(models)) {
+  test[[paste0("pred_", nm)]] <- predict(models[[nm]], test, type = "response")
+}
+test <- test |>
+  mutate(pred_naive = dark_ped_prior_mean,      # past-hotspot approach
+         pred_ols   = predict(m_ols, test),
+         pred_pois  = pred_lean)                # final model, used by the sections below
+```
+
+### Model comparison
+
+The capture rate in the top 2% and 5% are included to measure resource allocation under a city budget
+
+If the city acted on the model's highest ranked cells, how many of next year's crashes would actually happen there?
+
+```{r}
+nohist <- test$dark_ped_prior_mean == 0
+
+comparison <- map_dfr(c(names(models), "naive"), function(nm) {
+  p <- test[[paste0("pred_", nm)]]
+  tibble(model        = nm,
+         AIC          = if (nm == "naive") NA_real_ else AIC(models[[nm]]),
+         MAE          = mean(abs(test$dark_ped - p)),
+         RMSE         = sqrt(mean((test$dark_ped - p)^2)),
+         cap_2        = capture(p, test$dark_ped, 0.02),
+         cap_5        = capture(p, test$dark_ped, 0.05),
+         cap_10       = capture(p, test$dark_ped, 0.10),
+         cap_5_nohist = capture(p[nohist], test$dark_ped[nohist], 0.05))
+})
+comparison |> mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+The different percentages stand for different possible budgets:
+
+| Budget | Cells | Area        | Lean model | Past hotspots | Random |
+|--------|-------|-------------|------------|---------------|--------|
+| 2%     | \~85  | \~3 sq mi   | 15.4%      | 13.2%         | \~2%   |
+| 5%     | \~212 | \~7.6 sq mi | 29.1%      | 27.9%         | \~5%   |
+| 10%    | \~423 | \~15 sq mi  | 50.2%      | 41.3%         | \~10%  |
+
+At a budget of 10% highest cells, the model captures over half of the crashes, better than a model focusing on just the past hotspots and a completely random model.
+
+### OLS check and predicted vs. actual totals
+
+```{r}
+sum(test$pred_ols < 0)                          # negative predictions from OLS
+sum(test$pred_pois); sum(test$dark_ped)         # predicted vs actual 2024 total
+```
+
+## 10. Spatial Cross-Validation
+
+```{r}
+# Leave one ~1-mile tile out (final model, training years)
+logo <- map_dfr(unique(train$tile_id), function(t) {
+  fit <- glm(f_final, family = poisson, data = filter(train, tile_id != t))
+  ho  <- filter(train, tile_id == t)
+  tibble(tile_id = t,
+         MAE = mean(abs(ho$dark_ped - predict(fit, ho, type = "response"))),
+         mean_actual = mean(ho$dark_ped))
+})
+summary(logo$MAE)
+ggplot(logo, aes(mean_actual, MAE)) + geom_point() +
+  labs(title = "Spatial CV: error vs. crash level by tile") + theme_minimal()
+```
+
+The graph above shows that the model generalizes evenly to places it hasn't seen.
+
+## 11. Moran's $I$ on 2024 Errors
+
+Based on this, it looks like our errors are **not** spatially autocorrelated
+
+```{r}
+test_sf <- fishnet |> inner_join(test, by = "cell_id") |>
+  mutate(error = dark_ped - pred_pois)            # > 0 = under-predicted
+lw <- nb2listw(poly2nb(test_sf, queen = TRUE), style = "W", zero.policy = TRUE)
+moran.test(test_sf$error, lw, zero.policy = TRUE)
+```
+
+## 12. Who Wins and Who Loses
+
+Because the model would be used to direct public resources, we checked who would benefit from this. For groups defined by income, race, lighting, and crash history, we compared each group's share of actual crashes with its share of top-ranked cells and measured prediction errors
+
+### Group assignments
+
+```{r}
+top_cells <- order(test$pred_pois, decreasing = TRUE)[1:ceiling(nrow(test) * 0.05)]
+
+fairness <- test |>
+  mutate(in_top      = row_number() %in% top_cells,
+         inc_tercile = ntile(med_inc, 3),
+         inc_group   = case_when(inc_tercile == 1 ~ "1 Low income",
+                                 inc_tercile == 2 ~ "2 Middle income",
+                                 inc_tercile == 3 ~ "3 High income"),
+         race_group  = if_else(pct_nonwhite > 0.5, "Majority non-white", "Majority white"),
+         light_group = ntile(-light_nn3, 4),    # 1 = farthest from lights, 4 = closest
+         history     = if_else(dark_ped_prior_mean > 0, "Prior dark ped crashes", "No prior history"))
+
+summarise_group <- function(df, grp) {
+  df |>
+    group_by({{ grp }}) |>
+    summarise(cells           = n(),
+              share_crashes   = sum(dark_ped) / sum(df$dark_ped),
+              share_top_cells = sum(in_top) / length(top_cells),
+              mean_error      = mean(dark_ped - pred_pois),   # > 0 = under-predicted
+              MAE             = mean(abs(dark_ped - pred_pois)))
+}
+```
+
+### By income
+
+```{r}
+summarise_group(fairness, inc_group)     # NA row = tracts with no income estimate
+```
+
+### By race
+
+```{r}
+summarise_group(fairness, race_group)
+```
+
+### By lighting
+
+1 = farthest from lights
+
+4 = closest to lights
+
+```{r}
+summarise_group(fairness, light_group)
+```
+
+### By crash history
+
+```{r}
+summarise_group(fairness, history)
+```
+
+### Error map
+
+```{r}
+ggplot(test_sf) +
+  geom_sf(aes(fill = error), color = NA) +
+  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b") +
+  labs(title = "2024 errors (red = model under-predicted)", fill = "Actual - predicted") +
+  theme_void()
+```
+
+From this figure, the under-predicted areas shown in red on the error map are where the model is most likely to miss a need.
+
+## 13. Predicted vs. Actual 2024
+
+```{r}
+pred_map <- test_sf |>
+  select(Actual = dark_ped, Predicted = pred_pois) |>
+  pivot_longer(c(Actual, Predicted)) |>
+  ggplot() +
+  geom_sf(aes(fill = value), color = NA) +
+  scale_fill_viridis_c(option = "magma", trans = "sqrt") +
+  facet_wrap(~ name) +
+  labs(title = "Pedestrian crashes after dark per cell, 2024", fill = "Crashes") +
+  theme_void()
+
+pred_map
+```
+
+This side-by-side figure shows that the model reproduces the main geography of 2024 dark pedestrian crashes with high-risk areas being in the same general parts of the city. It is less precise at the level of individual cells, which is why we recommend using it for prioritization rather than point forecasts
+
+# Limitations & Safeguards
+
+Our project is not without limitations. First, the dataset of reported crashes does not include near misses and unreported crashes. As such, places where crashes are more likely to be reported and recorded may appear riskier than they are. Second, the model's short training window of 2021 to 2023 may not hold up through changes in travel decisions, street design, or enforcement patterns. Lastly, the advantage over looking at past hotspots is modest at best for small budgets.
+
+For safeguards, we ensured that there was no data leakage by separating the training and validation data by the year. As the training data did not use 2024 data, the test results reflect the actual forecasting conditions. We also used spatial cross-validation to hold out one-mile tiles at a time to demonstrate how the model did not depend on memorizing particular neighborhoods.
+
+# Group Statement
+
+## Michael
+
+I contributed to the data gathering and code
+
+## Isaac
+
+I contributed to the executive summary, quarto write-up, and wrote the slides
+
+## Nathan
+
+I did data gathering and wrote the slides
